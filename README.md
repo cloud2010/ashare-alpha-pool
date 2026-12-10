@@ -28,7 +28,26 @@
 
 ---
 
-## 二、15 大选股策略一览
+## 二、界面预览
+
+### 1. 复盘主台（短线情绪周期 + 主线题材/连板天梯 + 15 策略选股池 + 前复权 K 线）
+![复盘主台与双引擎选股池](docs/screenshots/01-workbench.png)
+
+### 2. 9:25 集合竞价弱转强雷达（支持盘前计划 / 实时扫描 / 次日复盘验证）
+![9:25 集合竞价弱转强雷达](docs/screenshots/02-auction-radar.png)
+
+### 3. 历史胜率追踪（按交易日历严格对齐 T+1 / T+3 / T+5 收益与晋级率）
+![历史胜率与分策略表现对比](docs/screenshots/03-performance.png)
+
+### 4. 策略参数与账户板块权限（15 大策略独立启停与阈值热调节）
+![策略库管理与参数配置](docs/screenshots/04-strategies.png)
+
+### 5. 数据同步中心（多源盘后增量 + 断点续传前复权日线回补）
+![数据同步中心与覆盖统计](docs/screenshots/05-sync-center.png)
+
+---
+
+## 三、15 大选股策略一览
 
 ### 引擎 A：短线题材 / 连板（7 策略）
 
@@ -57,14 +76,17 @@
 
 ---
 
-## 三、目录结构
+## 四、目录结构
 
 ```text
 ashare-pool/
 ├── start.cmd                         # 推荐：一键启动脚本（免 PowerShell 权限限制，可直接双击）
 ├── start.ps1                         # PowerShell 启动脚本
+├── LICENSE                           # GNU AGPL-3.0 开源协议
 ├── .gitignore
 ├── README.md
+├── docs/
+│   └── screenshots/                  # Web 运行实拍截图（供 README 展示）
 ├── backend/
 │   ├── requirements.txt              # Python 依赖（FastAPI / SQLAlchemy / AkShare / Baostock / APScheduler）
 │   ├── data/                         # 本地 SQLite 数据库目录（ashare_pool.db，已加入 .gitignore）
@@ -113,7 +135,7 @@ ashare-pool/
 
 ---
 
-## 四、环境安装与启动
+## 五、环境安装与启动
 
 ### 1. 环境要求
 - **Python 3.10+**（项目已使用 Python 3.13 验证通过）
@@ -150,7 +172,7 @@ D:\workspaces\ashare-pool\start.cmd dev
 
 ---
 
-## 五、日常使用与数据同步指南
+## 六、日常使用与数据同步指南
 
 ### 方式 1：Web 端可视化操作（推荐）
 打开 `http://127.0.0.1:8000` → 进入 **「数据同步中心」**：
@@ -175,7 +197,7 @@ backend\.venv\Scripts\python.exe backend\scripts\cli.py run
 
 ---
 
-## 六、核心 REST API 速查
+## 七、核心 REST API 速查
 
 | 方法与路径 | 说明 |
 | :--- | :--- |
@@ -192,7 +214,7 @@ backend\.venv\Scripts\python.exe backend\scripts\cli.py run
 
 ---
 
-## 七、后续平滑演进指引
+## 八、后续平滑演进指引
 
 - **接入早上开盘前推送（企业微信 / 微信 WxPusher / 飞书 / 钉钉）**：  
   直接继承 [notifier_stub.py](backend/app/services/notifier_stub.py) 中的 `BaseNotifier` 并复用 `format_morning_markdown`，在 `app/main.py` 的 `APScheduler` 中新增一个工作日 `08:30`（或 `09:26` 竞价确认后）定时任务即可。
@@ -201,7 +223,7 @@ backend\.venv\Scripts\python.exe backend\scripts\cli.py run
 
 ---
 
-## 八、开源协议
+## 九、开源协议
 
 本项目基于 [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE) 开源。  
 若你基于本项目修改并部署为面向他人提供网络访问的 Web 服务，须依据 AGPL-3.0 协议向用户公开相应修改后的完整源代码。
