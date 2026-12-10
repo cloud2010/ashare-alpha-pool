@@ -1,5 +1,7 @@
 # A股选股池 · 短线题材连板 × 波段趋势突破复盘台
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 面向个人自用的 **中国 A 股量化选股池与复盘 Web 应用**（零成本起步方案）。  
 采用 **量化规则硬筛选 + 本地 SQLite 持久化 + 多源容错同步 + 交互式 K 线复盘 + 严格交易日对齐的历史胜率追踪** 架构，内置 **15 大实战选股策略（短线 7 + 波段 8）** 与 **9:25 集合竞价弱转强雷达**，并预留早盘推送与 Tushare Pro / QMT 数据源扩展接口。
 
@@ -193,6 +195,13 @@ backend\.venv\Scripts\python.exe backend\scripts\cli.py run
 ## 七、后续平滑演进指引
 
 - **接入早上开盘前推送（企业微信 / 微信 WxPusher / 飞书 / 钉钉）**：  
-  直接继承 [notifier_stub.py](file:///D:/workspaces/ashare-pool/backend/app/services/notifier_stub.py) 中的 `BaseNotifier` 并复用 `format_morning_markdown`，在 `app/main.py` 的 `APScheduler` 中新增一个工作日 `08:30`（或 `09:26` 竞价确认后）定时任务即可。
+  直接继承 [notifier_stub.py](backend/app/services/notifier_stub.py) 中的 `BaseNotifier` 并复用 `format_morning_markdown`，在 `app/main.py` 的 `APScheduler` 中新增一个工作日 `08:30`（或 `09:26` 竞价确认后）定时任务即可。
 - **升级至付费/券商正版数据源（Tushare Pro / QMT `xtquant`）**：  
-  继承 [base.py](file:///D:/workspaces/ashare-pool/backend/app/providers/base.py) 的 `BaseDataProvider` 新增 Provider 类，无需修改选股引擎、数据库结构或前端页面。
+  继承 [base.py](backend/app/providers/base.py) 的 `BaseDataProvider` 新增 Provider 类，无需修改选股引擎、数据库结构或前端页面。
+
+---
+
+## 八、开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
+
