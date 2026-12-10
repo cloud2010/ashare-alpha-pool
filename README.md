@@ -1,6 +1,6 @@
 # A股选股池 · 短线题材连板 × 波段趋势突破复盘台
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 
 面向个人自用的 **中国 A 股量化选股池与复盘 Web 应用**（零成本起步方案）。  
 采用 **量化规则硬筛选 + 本地 SQLite 持久化 + 多源容错同步 + 交互式 K 线复盘 + 严格交易日对齐的历史胜率追踪** 架构，内置 **15 大实战选股策略（短线 7 + 波段 8）** 与 **9:25 集合竞价弱转强雷达**，并预留早盘推送与 Tushare Pro / QMT 数据源扩展接口。
@@ -203,5 +203,6 @@ backend\.venv\Scripts\python.exe backend\scripts\cli.py run
 
 ## 八、开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目基于 [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE) 开源。  
+若你基于本项目修改并部署为面向他人提供网络访问的 Web 服务，须依据 AGPL-3.0 协议向用户公开相应修改后的完整源代码。
 
