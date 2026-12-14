@@ -15,13 +15,14 @@ router = APIRouter(prefix="/api/sync", tags=["sync"])
 class DailySyncRequest(BaseModel):
     trade_date: Optional[str] = None
     recent_sentiment_days: int = Field(default=5, ge=1, le=15)
+    source: str = Field(default="ths")
 
 
 class BackfillRequest(BaseModel):
     years: float = Field(default=2.0, ge=0.5, le=5.0)
     limit_stocks: Optional[int] = Field(default=300, ge=10, le=6000)
     resume: bool = True
-    provider_mode: str = Field(default="fast")
+    provider_mode: str = Field(default="ths")
 
 
 @router.get("/status")
@@ -51,6 +52,7 @@ def get_sync_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
     }
     return {
         "live": sync_manager.get_live_status(),
+        "data_source": sync_manager.get_source_info(),
         "coverage": coverage,
         "logs": log_items,
     }
@@ -61,6 +63,7 @@ def start_daily_sync(req: DailySyncRequest) -> Dict[str, Any]:
     return sync_manager.start_daily_sync_async(
         trade_date=req.trade_date,
         recent_sentiment_days=req.recent_sentiment_days,
+        source=req.source,
     )
 
 

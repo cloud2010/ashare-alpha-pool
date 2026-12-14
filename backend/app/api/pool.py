@@ -162,10 +162,10 @@ def preview_morning_brief(
 @router.get("/auction-radar")
 def get_auction_radar(
     base_date: Optional[str] = Query(default=None, description="作为昨日分歧种子池的交易日(T-1)，默认最新情绪日"),
-    live: bool = Query(default=False, description="是否在9:25后实时拉取新浪集合竞价开盘价"),
+    live: bool = Query(default=False, description="是否实时调用同花顺官方 9:25 集合竞价快照 API"),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """9:25 集合竞价弱转强雷达：结合昨日炸板/烂板/断板种子池与次日竞价开盘幅，即时捕捉弱转强。"""
+    """9:25 集合竞价弱转强雷达：优先调用同花顺 /api/a-share/auction/snapshot 实时竞价快照（含竞价金额/量比/竞昨比）。"""
     target = base_date or db.scalar(
         select(MarketSentimentDaily.trade_date).order_by(desc(MarketSentimentDaily.trade_date)).limit(1)
     )
@@ -175,11 +175,23 @@ def get_auction_radar(
     cfgs = get_all_configs(db)
     live_map: Optional[Dict[str, Dict[str, Any]]] = None
     if live:
-        try:
-            spot_rows = sync_manager.ak_provider.fetch_spot_snapshot(prefer_sina=True)
-            live_map = {s["code"]: s for s in spot_rows}
-        except Exception:
-            live_map = None
+        if sync_manager.ths_provider.is_configured():
+            try:
+                # 先取出种子股列表，直接 1 次调用同花顺官方集合竞价快照（~0.3秒）
+                plan = build_auction_radar(db, target, cfgs["global_filters"], cfgs["short_term_params"], None)
+                seed_codes = [it["code"] for it in plan.get("items", [])]
+                if seed_codes:
+                    live_map = sync_manager.ths_provider.fetch_auction_snapshot(seed_codes, stage="final")
+                    if not live_map:
+                        live_map = sync_manager.ths_provider.fetch_auction_snapshot(seed_codes, stage="live")
+            except Exception:
+                live_map = None
+        if not live_map:
+            try:
+                spot_rows = sync_manager.ak_provider.fetch_spot_snapshot(prefer_sina=True)
+                live_map = {s["code"]: s for s in spot_rows}
+            except Exception:
+                live_map = None
 
     return build_auction_radar(
         db=db,

@@ -22,7 +22,7 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
   }, [])
 
   if (!configs) {
-    return <div className="py-12 text-center text-xs text-slate-400">加载策略配置...</div>
+    return <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400">加载策略配置...</div>
   }
 
   const updateField = (section: keyof StrategyConfigs, field: string, value: any) => {
@@ -67,8 +67,8 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-terminal-border bg-terminal-panel p-4">
         <div>
-          <h2 className="text-sm font-semibold text-white">策略库管理（{catalog.length || 15} 大选股模型）与风控参数</h2>
-          <p className="mt-0.5 text-xs text-slate-400">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">策略库管理（{catalog.length || 15} 大选股模型）与风控参数</h2>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             按你的交易账户权限与实盘复盘反馈随时启停子策略、微调阈值，保存后可立即重算验证胜率变化。
           </p>
         </div>
@@ -76,7 +76,7 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
           <button
             onClick={() => handleSave(false)}
             disabled={saving}
-            className="flex items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-card px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-slate-500 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-card px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-slate-400 dark:hover:border-slate-500 disabled:opacity-50"
           >
             <Save className="h-3.5 w-3.5" />
             <span>仅保存配置</span>
@@ -93,7 +93,7 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
       </div>
 
       {savedMsg && (
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs text-emerald-300">
+        <div className="flex items-center gap-2 rounded-lg border border-emerald-300 dark:border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs text-emerald-700 dark:text-emerald-300">
           <CheckCircle2 className="h-4 w-4" />
           <span>{savedMsg}</span>
         </div>
@@ -102,7 +102,7 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {/* 1. 全局基础池 & 板块权限 */}
         <div className="rounded-xl border border-terminal-border bg-terminal-panel p-4">
-          <h3 className="border-b border-terminal-border pb-2 text-xs font-semibold text-slate-200">
+          <h3 className="border-b border-terminal-border pb-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
             一、全局板块权限与基础清洗
           </h3>
           <div className="mt-3 space-y-3 text-xs">
@@ -114,7 +114,7 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
               ['exclude_st', '自动剔除 ST / *ST / 退市警示股'],
             ].map(([field, label]) => (
               <label key={field} className="flex cursor-pointer items-center justify-between">
-                <span className="text-slate-300">{label}</span>
+                <span className="text-slate-700 dark:text-slate-300">{label}</span>
                 <input
                   type="checkbox"
                   checked={Boolean(gf[field])}
@@ -126,21 +126,21 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
 
             <div className="grid grid-cols-2 gap-2.5 pt-2">
               <div>
-                <label className="block text-[11px] text-slate-400">波段最小流通市值(亿)</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">波段最小流通市值(亿)</label>
                 <input
                   type="number"
                   value={gf.min_circ_mv}
                   onChange={(e) => updateField('global_filters', 'min_circ_mv', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">波段最大流通市值(亿)</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">波段最大流通市值(亿)</label>
                 <input
                   type="number"
                   value={gf.max_circ_mv}
                   onChange={(e) => updateField('global_filters', 'max_circ_mv', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -149,7 +149,7 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
 
         {/* 2. 引擎 A：5 大短线题材/连板策略 */}
         <div className="rounded-xl border border-terminal-border bg-terminal-panel p-4">
-          <h3 className="border-b border-terminal-border pb-2 text-xs font-semibold text-rose-300">
+          <h3 className="border-b border-terminal-border pb-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
             二、引擎 A：短线题材 / 连板（{stCatalog.length || 7} 策略）
           </h3>
           <div className="mt-3 space-y-2.5 text-xs">
@@ -159,8 +159,8 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
                 className="flex cursor-pointer items-start justify-between gap-2 rounded-lg border border-terminal-border/70 bg-terminal-card px-2.5 py-2"
               >
                 <div>
-                  <div className="font-medium text-slate-100">{item.name}</div>
-                  <div className="mt-0.5 text-[11px] leading-snug text-slate-400">{item.desc}</div>
+                  <div className="font-medium text-slate-900 dark:text-slate-100">{item.name}</div>
+                  <div className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">{item.desc}</div>
                 </div>
                 <input
                   type="checkbox"
@@ -173,80 +173,80 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
 
             <div className="grid grid-cols-2 gap-2.5 pt-2">
               <div>
-                <label className="block text-[11px] text-slate-400">主线题材 Top N</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">主线题材 Top N</label>
                 <input
                   type="number"
                   value={st.top_theme_count}
                   onChange={(e) => updateField('short_term_params', 'top_theme_count', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">强首板最小封单(万)</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">强首板最小封单(万)</label>
                 <input
                   type="number"
                   value={st.min_sealed_wan}
                   onChange={(e) => updateField('short_term_params', 'min_sealed_wan', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">最大允许炸板次数</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">最大允许炸板次数</label>
                 <input
                   type="number"
                   value={st.max_open_times}
                   onChange={(e) => updateField('short_term_params', 'max_open_times', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">龙虎榜最小净买(万)</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">龙虎榜最小净买(万)</label>
                 <input
                   type="number"
                   step="500"
                   value={st.lhb_min_net_wan ?? 3000}
                   onChange={(e) => updateField('short_term_params', 'lhb_min_net_wan', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">断板反包最低涨幅(%)</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">断板反包最低涨幅(%)</label>
                 <input
                   type="number"
                   step="0.5"
                   value={st.rebound_min_pct ?? -3.0}
                   onChange={(e) => updateField('short_term_params', 'rebound_min_pct', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">断板反包换手上限(%)</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">断板反包换手上限(%)</label>
                 <input
                   type="number"
                   step="1"
                   value={st.rebound_max_turnover ?? 28.0}
                   onChange={(e) => updateField('short_term_params', 'rebound_max_turnover', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">中军最小成交额(亿元)</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">中军最小成交额(亿元)</label>
                 <input
                   type="number"
                   step="2"
                   value={st.core_army_min_amount_yi ?? 20.0}
                   onChange={(e) => updateField('short_term_params', 'core_army_min_amount_yi', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">弱转强最小竞价高开(%)</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">弱转强最小竞价高开(%)</label>
                 <input
                   type="number"
                   step="0.5"
                   value={st.wts_min_open_pct ?? 1.0}
                   onChange={(e) => updateField('short_term_params', 'wts_min_open_pct', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -255,7 +255,7 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
 
         {/* 3. 引擎 B：6 大波段趋势突破策略 */}
         <div className="rounded-xl border border-terminal-border bg-terminal-panel p-4">
-          <h3 className="border-b border-terminal-border pb-2 text-xs font-semibold text-sky-300">
+          <h3 className="border-b border-terminal-border pb-2 text-xs font-semibold text-sky-700 dark:text-sky-300">
             三、引擎 B：波段趋势突破（{swCatalog.length || 8} 策略）
           </h3>
           <div className="mt-3 space-y-2.5 text-xs">
@@ -265,8 +265,8 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
                 className="flex cursor-pointer items-start justify-between gap-2 rounded-lg border border-terminal-border/70 bg-terminal-card px-2.5 py-2"
               >
                 <div>
-                  <div className="font-medium text-slate-100">{item.name}</div>
-                  <div className="mt-0.5 text-[11px] leading-snug text-slate-400">{item.desc}</div>
+                  <div className="font-medium text-slate-900 dark:text-slate-100">{item.name}</div>
+                  <div className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">{item.desc}</div>
                 </div>
                 <input
                   type="checkbox"
@@ -278,7 +278,7 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
             ))}
 
             <label className="flex cursor-pointer items-center justify-between pt-1">
-              <span className="text-slate-300">强制要求所属行业当日排名前30%</span>
+              <span className="text-slate-700 dark:text-slate-300">强制要求所属行业当日排名前30%</span>
               <input
                 type="checkbox"
                 checked={Boolean(sw.require_strong_sector)}
@@ -289,81 +289,81 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
 
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <div>
-                <label className="block text-[11px] text-slate-400">突破周期(日)</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">突破周期(日)</label>
                 <input
                   type="number"
                   value={sw.breakout_window}
                   onChange={(e) => updateField('swing_params', 'breakout_window', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">最小 RPS50 强度</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">最小 RPS50 强度</label>
                 <input
                   type="number"
                   value={sw.min_rps_50}
                   onChange={(e) => updateField('swing_params', 'min_rps_50', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">防追高 MA20 乖离上限(%)</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">防追高 MA20 乖离上限(%)</label>
                 <input
                   type="number"
                   step="1"
                   value={sw.max_dist_ma20_chase ?? 18.0}
                   onChange={(e) => updateField('swing_params', 'max_dist_ma20_chase', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">防天量见顶量比上限</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">防天量见顶量比上限</label>
                 <input
                   type="number"
                   step="0.2"
                   value={sw.max_volume_ratio ?? 3.2}
                   onChange={(e) => updateField('swing_params', 'max_volume_ratio', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">VCP振幅收敛比上限</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">VCP振幅收敛比上限</label>
                 <input
                   type="number"
                   step="0.05"
                   value={sw.vcp_max_amp_ratio ?? 0.75}
                   onChange={(e) => updateField('swing_params', 'vcp_max_amp_ratio', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">均线粘合极差上限(%)</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">均线粘合极差上限(%)</label>
                 <input
                   type="number"
                   step="0.5"
                   value={sw.ma_converge_max_spread ?? 6.5}
                   onChange={(e) => updateField('swing_params', 'ma_converge_max_spread', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">OBV 创新高周期(日)</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">OBV 创新高周期(日)</label>
                 <input
                   type="number"
                   step="10"
                   value={sw.obv_window ?? 60}
                   onChange={(e) => updateField('swing_params', 'obv_window', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">缩量十字星最大量比</label>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">缩量十字星最大量比</label>
                 <input
                   type="number"
                   step="0.05"
                   value={sw.doji_max_vol_ratio ?? 0.78}
                   onChange={(e) => updateField('swing_params', 'doji_max_vol_ratio', Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
             </div>

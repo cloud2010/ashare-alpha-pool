@@ -1,10 +1,62 @@
+import os
 from pathlib import Path
+from typing import Optional, Tuple
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = BASE_DIR.parent
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "ashare_pool.db"
 DATABASE_URL = f"sqlite:///{DB_PATH.as_posix()}"
+
+THS_BASE_URL = os.environ.get("THS_BASE_URL", "https://fuyao.aicubes.cn").rstrip("/")
+
+
+def load_ths_api_key() -> Tuple[Optional[str], Optional[str]]:
+    """
+    安全读取同花顺实时 API Key（THS_API_KEY / HITHINK_FINANCE_API_KEY）。
+    查找顺序：环境变量 -> 项目 .env -> 用户主目录 ~/env / ~/.env（Windows 即 C:\\Users\\<用户名>\\env）。
+    返回值：(api_key, source_label)，绝不在日志或接口中回显密钥明文。
+    """
+    for env_name in ("THS_API_KEY", "HITHINK_FINANCE_API_KEY"):
+        val = os.environ.get(env_name, "").strip()
+        if val:
+            return val, f"env:{env_name}"
+
+    candidates = [
+        (PROJECT_ROOT / ".env", ".env"),
+        (Path.home() / "env", "~/env"),
+        (Path.home() / ".env", "~/.env"),
+    ]
+    seen = set()
+    for p, label in candidates:
+        try:
+            key_path = str(p.resolve())
+        except Exception:
+            key_path = str(p)
+        if key_path in seen:
+            continue
+        seen.add(key_path)
+        if not p.is_file():
+            continue
+        try:
+            content = p.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        for raw in content.splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() in ("THS_API_KEY", "HITHINK_FINANCE_API_KEY"):
+                val = v.strip().strip('"').strip("'")
+                if val:
+                    return val, label
+    return None, None
 
 # 全量策略注册目录（15 大选股模型：7 短线 + 8 波段，前后端统一动态读取）
 STRATEGY_CATALOG = [

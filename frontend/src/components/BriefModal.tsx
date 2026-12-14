@@ -26,19 +26,22 @@ export const BriefModal: React.FC<Props> = ({ open, tradeDate, onClose }) => {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm dark:bg-black/70">
       <div className="w-full max-w-2xl rounded-2xl border border-terminal-border bg-terminal-panel shadow-2xl">
         <div className="flex items-center justify-between border-b border-terminal-border px-5 py-3.5">
           <div>
-            <h3 className="text-sm font-semibold text-white">早盘推送简报预览（Markdown 模板）</h3>
-            <p className="text-[11px] text-slate-400">后续接入企业微信 / 飞书 / 微信推送时将直接复用此格式</p>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">早盘推送简报预览（Markdown 模板）</h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">后续接入企业微信 / 飞书 / 微信推送时将直接复用此格式</p>
           </div>
-          <button onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
         <div className="p-5">
-          <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-xl border border-terminal-border bg-terminal-bg p-4 font-mono text-xs leading-relaxed text-slate-200">
+          <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-xl border border-terminal-border bg-terminal-bg p-4 font-mono text-xs leading-relaxed text-slate-800 dark:text-slate-200">
             {markdown || '暂无当日选股池内容'}
           </pre>
           <div className="mt-4 flex justify-end gap-2">

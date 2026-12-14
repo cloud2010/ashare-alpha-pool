@@ -113,6 +113,7 @@ def compute_sentiment_and_themes(
     db: Session,
     trade_date: str,
     spot_breadth: Optional[Dict[str, Any]] = None,
+    official_stats: Optional[Dict[str, Any]] = None,
 ) -> MarketSentimentDaily:
     """根据当日涨停/炸板/跌停/昨日涨停池与板块表现，计算市场情绪温度、周期阶段与主线题材。"""
     zt_rows = db.scalars(
@@ -165,6 +166,11 @@ def compute_sentiment_and_themes(
         round(sum(1 for r in prev_2b if r.code in zt_codes) / len(prev_2b) * 100.0, 2)
         if prev_2b else None
     )
+    if official_stats:
+        if official_stats.get("promote_1to2_rate") is not None:
+            promote_1to2 = official_stats["promote_1to2_rate"]
+        if official_stats.get("promote_2to3_rate") is not None:
+            promote_2to3 = official_stats["promote_2to3_rate"]
 
     industry_pct_map: Dict[str, float] = {}
     concept_rows = db.scalars(
@@ -447,9 +453,10 @@ def run_short_term_engine(
 
             score = round(max(10.0, min(98.0, score)), 1)
             priority = "HIGH" if score >= 80 else ("MEDIUM" if score >= 65 else "WATCH")
+            reason_extra = f" | 涨停原因：{r.reason}" if r.reason else ""
             reason = (
                 f"{ind}方向首板，{r.first_seal_time or '--'}首封，封单{sealed/1e4:.0f}万"
-                f"（封成比{seal_ratio:.2f}），炸板{r.open_times or 0}次，换手{turn:.1f}%"
+                f"（封成比{seal_ratio:.2f}），炸板{r.open_times or 0}次，换手{turn:.1f}%{reason_extra}"
             )
             cands.append({
                 "trade_date": trade_date,
@@ -560,9 +567,10 @@ def run_short_term_engine(
             score = round(max(10.0, min(98.0, score)), 1)
             priority = "HIGH" if score >= 80 else ("MEDIUM" if score >= 65 else "WATCH")
             stat_txt = f"（{r.limit_stat}）" if r.limit_stat else ""
+            reason_extra = f" | 涨停原因：{r.reason}" if r.reason else ""
             reason = (
                 f"{days}连板{stat_txt}，所属{ind}，{r.first_seal_time or '--'}封板，"
-                f"换手{turn:.1f}%，封单{sealed/1e4:.0f}万"
+                f"换手{turn:.1f}%，封单{sealed/1e4:.0f}万{reason_extra}"
             )
             cands.append({
                 "trade_date": trade_date,
@@ -1255,14 +1263,24 @@ def build_auction_radar(
         live_open: Optional[float] = None
         status = "待9:25竞价确认"
 
+        auction_amount_wan: Optional[float] = None
+        auction_vol_ratio: Optional[float] = None
+        auction_yest_ratio: Optional[float] = None
         if live_spot_map and code_k in live_spot_map:
             sp = live_spot_map[code_k]
             pc = sp.get("pre_close") or prev_close
             op = sp.get("open")
-            if op and pc and pc > 0:
+            if sp.get("auction_pct") is not None:
+                live_open = op
+                open_pct = round(float(sp["auction_pct"]), 2)
+                curr_pct = sp.get("pct_chg")
+            elif op and pc and pc > 0:
                 live_open = op
                 open_pct = round((op / pc - 1.0) * 100.0, 2)
                 curr_pct = sp.get("pct_chg")
+            auction_amount_wan = sp.get("auction_amount_wan")
+            auction_vol_ratio = sp.get("auction_volume_ratio")
+            auction_yest_ratio = sp.get("auction_yesterday_ratio_pct")
         elif code_k in next_bars:
             nb = next_bars[code_k]
             pc = nb.pre_close or prev_close
@@ -1294,6 +1312,9 @@ def build_auction_radar(
             "open_price": live_open,
             "open_pct": open_pct,
             "curr_pct": curr_pct,
+            "auction_amount_wan": auction_amount_wan,
+            "auction_volume_ratio": auction_vol_ratio,
+            "auction_yesterday_ratio_pct": auction_yest_ratio,
             "status": status,
             "watch_rule": f"9:25 竞价高开 {min_open:+.1f}% ~ +6.5% 且不缩量核按钮即确认弱转强",
             "score": watch_score,

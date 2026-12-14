@@ -1,11 +1,21 @@
 <!doctype html>
-<html lang="zh-CN" class="dark">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>A股选股池 · 短线连板 & 波段趋势复盘台</title>
+    <title>A股选股池 · 同花顺实时 API 双引擎复盘台</title>
+    <script>
+      (function () {
+        var saved = localStorage.getItem('ashare-theme');
+        if (saved === 'dark' || (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.classList.add('dark');
+        } else {
+          document.documentElement.classList.remove('dark');
+        }
+      })();
+    </script>
   </head>
-  <body class="bg-[#0b0f17] text-slate-100 antialiased selection:bg-rose-500/30 selection:text-rose-200">
+  <body class="bg-terminal-bg text-slate-900 dark:text-slate-100 antialiased selection:bg-rose-500/25">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

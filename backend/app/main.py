@@ -25,15 +25,16 @@ scheduler = BackgroundScheduler(timezone="Asia/Shanghai")
 
 
 def _scheduled_post_market_sync() -> None:
-    """交易日盘后自动执行 AkShare 增量 + 短线情绪池 + 双引擎选股。"""
+    """交易日盘后自动执行同花顺实时 API 增量 + 短线情绪池 + 15策略选股。"""
     today_str = date.today().isoformat()
     with session_scope() as db:
         cal = db.get(TradeCalendar, today_str)
         if cal and not cal.is_open:
             logger.info("Scheduled sync skipped: %s is non-trading day", today_str)
             return
-    logger.info("Triggering scheduled post-market sync for %s", today_str)
-    sync_manager.start_daily_sync_async(trade_date=None, recent_sentiment_days=2)
+    src = "ths" if sync_manager.ths_provider.is_configured() else "akshare"
+    logger.info("Triggering scheduled post-market sync (%s) for %s", src, today_str)
+    sync_manager.start_daily_sync_async(trade_date=None, recent_sentiment_days=2, source=src)
 
 
 @asynccontextmanager

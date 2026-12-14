@@ -105,17 +105,18 @@ export const api = {
     return req<SyncStatusResponse>('/api/sync/status')
   },
 
-  startDailySync(recentSentimentDays = 5, tradeDate?: string | null) {
+  startDailySync(recentSentimentDays = 5, tradeDate?: string | null, source = 'ths') {
     return req<{ started: boolean; message: string }>('/api/sync/daily', {
       method: 'POST',
       body: JSON.stringify({
         trade_date: tradeDate || null,
         recent_sentiment_days: recentSentimentDays,
+        source,
       }),
     })
   },
 
-  startBackfill(years = 2.0, limitStocks: number | null = 300, resume = true, providerMode = 'fast') {
+  startBackfill(years = 2.0, limitStocks: number | null = 300, resume = true, providerMode = 'ths') {
     return req<{ started: boolean; message: string }>('/api/sync/backfill', {
       method: 'POST',
       body: JSON.stringify({

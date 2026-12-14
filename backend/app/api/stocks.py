@@ -30,15 +30,21 @@ def get_stock_kline(
         .limit(limit)
     ).all()
 
-    # 若本地尚无足够历史日线，按需实时单股补拉并写入本地 SQLite（腾讯高速 0.4s，失败回退 Baostock）
+    # 若本地尚无足够历史日线，按需单股补拉并写入本地 SQLite（优先同花顺官方前复权 API，回退腾讯/Baostock）
     if auto_fetch and len(bars) < 30:
         end_d = date.today().isoformat()
         start_d = (date.today() - timedelta(days=450)).isoformat()
         fetched: List[Dict[str, Any]] = []
-        try:
-            fetched = sync_manager.ak_provider.fetch_daily_bars_tx(pure_code, start_d, end_d)
-        except Exception:
-            fetched = []
+        if sync_manager.ths_provider.is_configured():
+            try:
+                fetched = sync_manager.ths_provider.fetch_daily_bars(pure_code, start_d, end_d)
+            except Exception:
+                fetched = []
+        if not fetched:
+            try:
+                fetched = sync_manager.ak_provider.fetch_daily_bars_tx(pure_code, start_d, end_d)
+            except Exception:
+                fetched = []
         if not fetched and to_bs_code(pure_code):
             try:
                 fetched = sync_manager.bs_provider.fetch_daily_bars(pure_code, start_d, end_d)

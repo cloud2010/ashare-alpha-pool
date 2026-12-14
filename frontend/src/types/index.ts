@@ -233,6 +233,9 @@ export interface AuctionRadarItem {
   open_price: number | null
   open_pct: number | null
   curr_pct: number | null
+  auction_amount_wan?: number | null
+  auction_volume_ratio?: number | null
+  auction_yesterday_ratio_pct?: number | null
   status: string
   watch_rule: string
   score: number
@@ -271,6 +274,14 @@ export interface SyncStatusResponse {
     total?: number
     message?: string
     started_at?: string
+  }
+  data_source?: {
+    primary: 'ths' | 'akshare'
+    ths: {
+      configured: boolean
+      source: string | null
+      base_url: string
+    }
   }
   coverage: {
     total_stocks: number

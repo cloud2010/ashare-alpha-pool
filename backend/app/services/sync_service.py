@@ -22,6 +22,7 @@ from app.models import (
 from app.providers.akshare_provider import AkShareProvider
 from app.providers.baostock_provider import BaostockProvider
 from app.providers.base import classify_board, to_bs_code
+from app.providers.ths_provider import ThsFuyaoProvider, to_ths_code
 from app.services.pool_service import evaluate_all_performance, run_all_engines
 from app.services.short_term_engine import compute_sentiment_and_themes
 
@@ -29,13 +30,21 @@ logger = logging.getLogger(__name__)
 
 
 class SyncManager:
-    """统一管理历史前复权日线回补（腾讯高速/Baostock双引擎）与 AkShare 盘后增量/情绪同步。"""
+    """统一管理同花顺实时 API（主源）及 AkShare/Baostock（备用源）的增量与历史前复权回补。"""
 
     def __init__(self) -> None:
+        self.ths_provider = ThsFuyaoProvider()
         self.bs_provider = BaostockProvider()
         self.ak_provider = AkShareProvider()
         self._task_lock = threading.Lock()
         self._active_task: Optional[Dict[str, Any]] = None
+
+    def get_source_info(self) -> Dict[str, Any]:
+        ths_status = self.ths_provider.get_key_status()
+        return {
+            "primary": "ths" if ths_status["configured"] else "akshare",
+            "ths": ths_status,
+        }
 
     def get_live_status(self) -> Dict[str, Any]:
         with self._task_lock:
@@ -79,22 +88,31 @@ class SyncManager:
         start_date = f"{start_year}-01-01"
         end_date = f"{date.today().year + 1}-12-31"
         rows: List[Dict[str, Any]] = []
-        try:
-            rows = self.bs_provider.fetch_trade_calendar(start_date, end_date)
-        except Exception as exc:
-            logger.warning("Baostock calendar failed, fallback to AkShare Sina: %s", exc)
-            rows = self.ak_provider.fetch_trade_calendar(start_date, end_date)
+        if self.ths_provider.is_configured():
+            try:
+                rows = self.ths_provider.fetch_trade_calendar(start_date, end_date)
+            except Exception as exc:
+                logger.warning("THS calendar failed, fallback to Baostock/AkShare: %s", exc)
+        if not rows:
+            try:
+                rows = self.bs_provider.fetch_trade_calendar(start_date, end_date)
+            except Exception as exc:
+                logger.warning("Baostock calendar failed, fallback to AkShare Sina: %s", exc)
+                rows = self.ak_provider.fetch_trade_calendar(start_date, end_date)
         if not rows:
             return 0
         cnt = self._upsert_rows(db, TradeCalendar, rows, ["trade_date"])
         db.commit()
         return cnt
 
-    def get_latest_open_trade_date(self, db: Session, include_today_before_close: bool = False) -> str:
+    def get_latest_open_trade_date(self, db: Session, include_today_before_close: bool = True) -> str:
         now = datetime.now()
         today_str = now.strftime("%Y-%m-%d")
         cutoff = today_str
+        # 若早盘9:25之前或显式只看已收盘日，回退至前一个交易日
         if not include_today_before_close and (now.hour < 15 or (now.hour == 15 and now.minute < 5)):
+            cutoff = (now.date() - timedelta(days=1)).isoformat()
+        elif now.hour < 9 or (now.hour == 9 and now.minute < 25):
             cutoff = (now.date() - timedelta(days=1)).isoformat()
 
         latest = db.scalar(
@@ -124,17 +142,308 @@ class SyncManager:
         return list(reversed(dates))
 
     # ------------------------------------------------------------------
-    # 股票基础档案同步（AkShare 秒级获取全市场名单）
+    # 核心任务 1：同花顺实时 API 同步（盘中实时 / 盘后全量均支持）
     # ------------------------------------------------------------------
-    def sync_stock_basics(self, db: Session) -> Dict[str, Any]:
-        stocks = self.ak_provider.fetch_stock_list()
-        if stocks:
-            self._upsert_stock_spot_preserving_industry(db, stocks)
-            db.commit()
-        return {"stock_count": len(stocks)}
+    def run_daily_sync_ths(
+        self,
+        trade_date: Optional[str] = None,
+        recent_sentiment_days: int = 5,
+        run_engines: bool = True,
+    ) -> Dict[str, Any]:
+        if not self.ths_provider.is_configured():
+            raise RuntimeError("未检测到 THS_API_KEY，无法使用同花顺实时 API")
+
+        with self._task_lock:
+            if self._active_task and self._active_task.get("running"):
+                raise RuntimeError(f"已有任务运行中: {self._active_task.get('task_type')}")
+            self._active_task = {
+                "running": True,
+                "task_type": "daily_ths",
+                "progress": 5,
+                "message": "初始化同花顺实时 API 同步...",
+                "started_at": datetime.now().isoformat(timespec="seconds"),
+            }
+
+        log_id: Optional[int] = None
+        warnings: List[str] = []
+        stats: Dict[str, Any] = {"source": "ths_fuyao"}
+
+        try:
+            with session_scope() as db:
+                log = SyncLog(task_type="daily_ths", status="running", progress=5, message="连接同花顺实时 API...")
+                db.add(log)
+                db.flush()
+                log_id = log.id
+
+                # 1. 交易日历（确保涵盖当前日期）
+                self.sync_trade_calendar(db)
+
+                # 2. 全市场实时快照（~1.5秒拿全市场 5500+ 只实时价格与成交额）
+                self._set_live_status(progress=15, message="拉取同花顺全市场实时行情快照 (5500+只)...")
+                spot_rows, snap_date = self.ths_provider.fetch_spot_snapshot()
+                target_date = trade_date or snap_date or self.get_latest_open_trade_date(db, include_today_before_close=True)
+                stats["trade_date"] = target_date
+                stats["spot_count"] = len(spot_rows)
+
+                spot_map: Dict[str, Dict[str, Any]] = {s["code"]: s for s in spot_rows}
+                spot_breadth: Optional[Dict[str, Any]] = None
+
+                if spot_rows:
+                    existing_names = dict(db.execute(select(Stock.code, Stock.name)).all())
+                    stock_updates = []
+                    daily_inserts = []
+                    up_cnt = 0
+                    down_cnt = 0
+                    total_amount_yuan = 0.0
+
+                    for s in spot_rows:
+                        pct = s["pct_chg"]
+                        if pct is not None:
+                            if pct > 0:
+                                up_cnt += 1
+                            elif pct < 0:
+                                down_cnt += 1
+                        total_amount_yuan += s["amount"] or 0.0
+
+                        name = s["name"] or existing_names.get(s["code"]) or s["code"]
+                        stock_updates.append({
+                            "code": s["code"],
+                            "bs_code": to_bs_code(s["code"]),
+                            "name": name,
+                            "board": classify_board(s["code"]),
+                            "is_st": ("ST" in name.upper()) or ("退" in name),
+                            "is_active": True,
+                            "total_mv": None,
+                            "circ_mv": None,
+                        })
+
+                        # 快照归属日期与目标日期一致时，写入当日日线（支持盘中实时刷新！）
+                        if (snap_date == target_date or not trade_date) and s["close"] and s["open"] and (s["volume"] or 0) > 0:
+                            daily_inserts.append({
+                                "code": s["code"],
+                                "trade_date": target_date,
+                                "open": s["open"],
+                                "high": s["high"] or max(s["open"], s["close"]),
+                                "low": s["low"] or min(s["open"], s["close"]),
+                                "close": s["close"],
+                                "pre_close": s["pre_close"],
+                                "pct_chg": round(pct, 2) if pct is not None else None,
+                                "volume": s["volume"],
+                                "amount": s["amount"],
+                                "turnover": s["turnover"],
+                                "pe_ttm": None,
+                                "pb": None,
+                                "source": "ths_fuyao",
+                            })
+
+                    self._upsert_stock_preserving_meta(db, stock_updates)
+                    if daily_inserts:
+                        self._upsert_rows(db, DailyBar, daily_inserts, ["code", "trade_date"])
+                        stats["daily_bars_upserted"] = len(daily_inserts)
+                    spot_breadth = {
+                        "total_amount": round(total_amount_yuan / 1e8, 2),
+                        "up_count": up_cnt,
+                        "down_count": down_cnt,
+                    }
+                    db.commit()
+
+                # 3. 同步近 N+1 个交易日（多取1天便于合成首日的 prev_zt 昨日涨停表现）
+                recent_dates = self.get_recent_open_dates(db, target_date, n=max(2, recent_sentiment_days + 1))
+                if target_date not in recent_dates:
+                    recent_dates.append(target_date)
+
+                total_zt = 0
+                total_lhb = 0
+                zt_by_date: Dict[str, List[Dict[str, Any]]] = {}
+
+                for idx, d in enumerate(recent_dates):
+                    prog = 28 + int((idx / max(len(recent_dates), 1)) * 40)
+                    self._set_live_status(progress=prog, message=f"拉取同花顺 {d} 涨停/炸板/跌停池、统计与龙虎榜...")
+                    pools = self.ths_provider.fetch_limit_pools(d)
+                    zt_by_date[d] = pools["zt"]
+
+                    # 用同花顺快照/数据库补全涨停股的成交额、行业名称，并在目标日批量拉取竞价快照拿精确流通市值
+                    if pools["zt"]:
+                        zt_codes = [r["code"] for r in pools["zt"]]
+                        bar_map = {
+                            b.code: b
+                            for b in db.scalars(
+                                select(DailyBar).where(DailyBar.trade_date == d, DailyBar.code.in_(zt_codes))
+                            ).all()
+                        }
+                        stock_meta_map = {
+                            st.code: st for st in db.scalars(select(Stock).where(Stock.code.in_(zt_codes))).all()
+                        }
+                        auc_mv_map = self.ths_provider.fetch_auction_snapshot(zt_codes) if d == target_date else {}
+
+                        for r in pools["zt"]:
+                            c_code = r["code"]
+                            if not r.get("amount"):
+                                b = bar_map.get(c_code)
+                                sp = spot_map.get(c_code) if d == target_date else None
+                                r["amount"] = (b.amount if b and b.amount else (sp["amount"] if sp else None))
+                            if not r.get("turnover"):
+                                b = bar_map.get(c_code)
+                                if b and b.turnover:
+                                    r["turnover"] = b.turnover
+                            auc_info = auc_mv_map.get(c_code)
+                            if auc_info and auc_info.get("circ_mv"):
+                                r["circ_mv"] = auc_info["circ_mv"]
+                                # 若缺换手率但有成交额和流通市值，精确推算换手率(%)
+                                if not r.get("turnover") and r.get("amount"):
+                                    r["turnover"] = round(r["amount"] / (auc_info["circ_mv"] * 1e8) * 100.0, 2)
+                            elif c_code in stock_meta_map and stock_meta_map[c_code].circ_mv:
+                                r["circ_mv"] = stock_meta_map[c_code].circ_mv
+                                if not r.get("turnover") and r.get("amount") and r["circ_mv"] > 0:
+                                    r["turnover"] = round(r["amount"] / (r["circ_mv"] * 1e8) * 100.0, 2)
+                            if not r.get("industry") and c_code in stock_meta_map:
+                                r["industry"] = stock_meta_map[c_code].industry
+
+                    # 由前一日(d_prev)的涨停池 + 今日行情合成 prev_zt（昨日涨停今日表现）
+                    prev_zt_rows: List[Dict[str, Any]] = []
+                    if idx > 0:
+                        prev_d = recent_dates[idx - 1]
+                        prev_zt_list = zt_by_date.get(prev_d, [])
+                        if prev_zt_list:
+                            p_codes = [x["code"] for x in prev_zt_list]
+                            day_bars = {
+                                b.code: b
+                                for b in db.scalars(
+                                    select(DailyBar).where(DailyBar.trade_date == d, DailyBar.code.in_(p_codes))
+                                ).all()
+                            }
+                            # 若本地尚无某股 d 日线，且 d 为历史日，批量补一笔 2 日历史即可拿精确次日溢价
+                            missing_p = [c for c in p_codes if c not in day_bars and d != target_date]
+                            if missing_p:
+                                fetched_map: Dict[str, List[Dict[str, Any]]] = {}
+                                self.ths_provider.fetch_batch_daily_bars(
+                                    missing_p,
+                                    prev_d,
+                                    d,
+                                    batch_size=10,
+                                    max_workers=4,
+                                    on_batch_done=lambda res, _done, _tot: fetched_map.update(res),
+                                )
+                                flat_bars = [b for bl in fetched_map.values() for b in bl]
+                                if flat_bars:
+                                    self._upsert_rows(db, DailyBar, flat_bars, ["code", "trade_date"])
+                                    db.flush()
+                                    for b_dict in flat_bars:
+                                        if b_dict["trade_date"] == d:
+                                            day_bars[b_dict["code"]] = DailyBar(**b_dict)
+
+                            for pr in prev_zt_list:
+                                pc = pr["code"]
+                                b_today = day_bars.get(pc)
+                                sp_today = spot_map.get(pc) if d == target_date else None
+                                price_now = b_today.close if b_today else (sp_today["close"] if sp_today else None)
+                                pct_now = b_today.pct_chg if b_today else (sp_today["pct_chg"] if sp_today else None)
+                                amt_now = b_today.amount if b_today else (sp_today["amount"] if sp_today else None)
+                                turn_now = b_today.turnover if b_today and b_today.turnover else None
+                                if turn_now is None and amt_now and pr.get("circ_mv"):
+                                    turn_now = round(amt_now / (pr["circ_mv"] * 1e8) * 100.0, 2)
+                                if pct_now is None and price_now and pr.get("price") and pr["price"] > 0:
+                                    pct_now = round((price_now / pr["price"] - 1.0) * 100.0, 2)
+                                if pct_now is not None:
+                                    prev_zt_rows.append({
+                                        "trade_date": d,
+                                        "pool_type": "prev_zt",
+                                        "code": pc,
+                                        "name": pr["name"],
+                                        "price": price_now,
+                                        "pct_chg": round(pct_now, 2),
+                                        "amount": amt_now,
+                                        "circ_mv": pr.get("circ_mv"),
+                                        "turnover": turn_now,
+                                        "sealed_amount": None,
+                                        "first_seal_time": None,
+                                        "last_seal_time": None,
+                                        "open_times": 0,
+                                        "limit_days": pr.get("limit_days", 1),
+                                        "limit_stat": pr.get("limit_stat"),
+                                        "industry": pr.get("industry"),
+                                        "reason": pr.get("reason"),
+                                    })
+
+                    all_pool_rows = pools["zt"] + prev_zt_rows + pools["zbgc"] + pools["dt"]
+                    if all_pool_rows:
+                        self._upsert_rows(db, LimitPoolDaily, all_pool_rows, ["trade_date", "pool_type", "code"])
+                        total_zt += len(pools["zt"])
+
+                        # 回补股票名称/流通市值/行业
+                        for r in pools["zt"]:
+                            st_obj = db.get(Stock, r["code"])
+                            if st_obj:
+                                if r.get("name"):
+                                    st_obj.name = r["name"]
+                                if r.get("circ_mv"):
+                                    st_obj.circ_mv = r["circ_mv"]
+                                if r.get("industry") and not st_obj.industry:
+                                    st_obj.industry = r["industry"]
+
+                    # 龙虎榜（盘中可能尚未公布当日，自动忽略空返回）
+                    lhb_rows = self.ths_provider.fetch_lhb(d)
+                    if lhb_rows:
+                        self._upsert_rows(db, LhbDaily, lhb_rows, ["trade_date", "code"])
+                        total_lhb += len(lhb_rows)
+
+                    # 当日拉取同花顺官方 320 行业 + 390 概念指数实时表现
+                    if d == target_date:
+                        self._set_live_status(progress=72, message=f"拉取同花顺官方行业与概念指数实时快照 ({d})...")
+                        concept_rows = self.ths_provider.fetch_concepts_and_industries(d)
+                        if concept_rows:
+                            self._upsert_rows(db, ConceptDaily, concept_rows, ["trade_date", "concept_type", "concept_name"])
+                            stats["concepts_count"] = len(concept_rows)
+
+                    # 官方涨停统计（精确晋级率与封板率）
+                    official_stats = self.ths_provider.fetch_limit_statistics(d)
+                    compute_sentiment_and_themes(
+                        db,
+                        d,
+                        spot_breadth if d == target_date else None,
+                        official_stats=official_stats,
+                    )
+                    db.commit()
+
+                eval_dates = recent_dates[-recent_sentiment_days:]
+                stats["zt_rows"] = total_zt
+                stats["lhb_rows"] = total_lhb
+                stats["sentiment_dates"] = eval_dates
+
+                if run_engines:
+                    self._set_live_status(progress=85, message="运行 15 大选股策略（短线7 + 波段8 + 双引擎共振）...")
+                    for d in eval_dates:
+                        res = run_all_engines(db, d)
+                        if d == target_date:
+                            stats["engine_result"] = res
+                    self._set_live_status(progress=95, message="按交易日历严格回填历史胜率...")
+                    stats["perf_eval"] = evaluate_all_performance(db)
+
+                summary_msg = f"[同花顺实时API] 完成 {target_date} 同步与选股更新（快照{len(spot_rows)}股，涨停池{total_zt}条，龙虎榜{total_lhb}条）"
+                log_row = db.get(SyncLog, log_id)
+                if log_row:
+                    log_row.status = "success" if not warnings else "partial"
+                    log_row.progress = 100
+                    log_row.finished_at = datetime.now()
+                    log_row.message = summary_msg
+                    log_row.detail_json = json.dumps(stats, ensure_ascii=False)
+
+            return {"status": "success", **stats}
+        except Exception as exc:
+            logger.exception("THS daily sync failed")
+            if log_id:
+                with session_scope() as db:
+                    log_row = db.get(SyncLog, log_id)
+                    if log_row:
+                        log_row.status = "failed"
+                        log_row.finished_at = datetime.now()
+                        log_row.message = f"同花顺同步失败: {exc}"
+            raise
+        finally:
+            self._clear_live_status()
 
     # ------------------------------------------------------------------
-    # 核心任务 1：AkShare 每日增量 + 短线情绪/连板/概念/龙虎榜
+    # 核心任务 1B：AkShare 备用增量同步（保留兼容）
     # ------------------------------------------------------------------
     def run_daily_sync_akshare(
         self,
@@ -149,13 +458,13 @@ class SyncManager:
                 "running": True,
                 "task_type": "daily_akshare",
                 "progress": 5,
-                "message": "初始化盘后增量同步...",
+                "message": "初始化 AkShare 备用同步...",
                 "started_at": datetime.now().isoformat(timespec="seconds"),
             }
 
         log_id: Optional[int] = None
         warnings: List[str] = []
-        stats: Dict[str, Any] = {}
+        stats: Dict[str, Any] = {"source": "akshare"}
 
         try:
             with session_scope() as db:
@@ -167,13 +476,12 @@ class SyncManager:
                 cal_cnt = db.scalar(select(func.count(TradeCalendar.trade_date))) or 0
                 if cal_cnt < 100:
                     self.sync_trade_calendar(db)
-                target_date = trade_date or self.get_latest_open_trade_date(db)
+                target_date = trade_date or self.get_latest_open_trade_date(db, include_today_before_close=False)
                 stats["trade_date"] = target_date
 
-                # 1. 全市场当日收盘快照（默认优先新浪 11s 稳取全市场，自动避开东财 push2 限流）
                 latest_open = self.get_latest_open_trade_date(db, include_today_before_close=True)
                 spot_breadth: Optional[Dict[str, Any]] = None
-                self._set_live_status(progress=18, message=f"拉取全市场收盘快照 ({target_date})...")
+                self._set_live_status(progress=18, message=f"拉取全市场快照 ({target_date})...")
                 try:
                     spot_rows = self.ak_provider.fetch_spot_snapshot(prefer_sina=True)
                     stats["spot_count"] = len(spot_rows)
@@ -183,7 +491,6 @@ class SyncManager:
                         up_cnt = 0
                         down_cnt = 0
                         total_amount_yuan = 0.0
-
                         for s in spot_rows:
                             pct = s["pct_chg"]
                             if pct is not None:
@@ -192,7 +499,6 @@ class SyncManager:
                                 elif pct < 0:
                                     down_cnt += 1
                             total_amount_yuan += s["amount"] or 0.0
-
                             stock_updates.append({
                                 "code": s["code"],
                                 "bs_code": to_bs_code(s["code"]),
@@ -203,7 +509,6 @@ class SyncManager:
                                 "total_mv": s["total_mv"],
                                 "circ_mv": s["circ_mv"],
                             })
-
                             if target_date == latest_open and s["close"] and s["open"] and (s["volume"] or 0) > 0:
                                 daily_inserts.append({
                                     "code": s["code"],
@@ -221,8 +526,7 @@ class SyncManager:
                                     "pb": s["pb"],
                                     "source": "akshare_spot",
                                 })
-
-                        self._upsert_stock_spot_preserving_industry(db, stock_updates)
+                        self._upsert_stock_preserving_meta(db, stock_updates)
                         if daily_inserts:
                             self._upsert_rows(db, DailyBar, daily_inserts, ["code", "trade_date"])
                             stats["daily_bars_upserted"] = len(daily_inserts)
@@ -233,89 +537,56 @@ class SyncManager:
                         }
                         db.commit()
                 except Exception as exc:
-                    msg = f"全市场快照拉取失败(不影响情绪池): {exc}"
-                    logger.warning(msg)
-                    warnings.append(msg)
+                    warnings.append(f"全市场快照拉取失败: {exc}")
 
-                # 2. 拉取近 N 个交易日涨停/昨日涨停/炸板/跌停池 + 龙虎榜 + 计算每日情绪
                 sentiment_dates = self.get_recent_open_dates(db, target_date, n=max(1, recent_sentiment_days))
                 if target_date not in sentiment_dates:
                     sentiment_dates.append(target_date)
 
                 total_zt = 0
                 total_lhb = 0
-                industry_enrich: Dict[str, Dict[str, Any]] = {}
                 for idx, d in enumerate(sentiment_dates):
                     pct_prog = 35 + int((idx / max(len(sentiment_dates), 1)) * 35)
-                    self._set_live_status(progress=pct_prog, message=f"拉取 {d} 涨停/炸板/跌停情绪池与龙虎榜...")
+                    self._set_live_status(progress=pct_prog, message=f"拉取 {d} 情绪池与龙虎榜...")
                     pools = self.ak_provider.fetch_limit_pools(d)
                     all_pool_rows = pools["zt"] + pools["prev_zt"] + pools["zbgc"] + pools["dt"]
                     if all_pool_rows:
                         self._upsert_rows(db, LimitPoolDaily, all_pool_rows, ["trade_date", "pool_type", "code"])
                         total_zt += len(pools["zt"])
-                        for pr in all_pool_rows:
-                            if pr.get("industry") or pr.get("circ_mv"):
-                                industry_enrich[pr["code"]] = {
-                                    "industry": pr.get("industry"),
-                                    "circ_mv": pr.get("circ_mv"),
-                                }
-
                     lhb_rows = self.ak_provider.fetch_lhb(d)
                     if lhb_rows:
                         self._upsert_rows(db, LhbDaily, lhb_rows, ["trade_date", "code"])
                         total_lhb += len(lhb_rows)
-
                     if d == target_date:
-                        self._set_live_status(progress=72, message=f"拉取 {d} 同花顺行业与概念板块表现...")
                         concept_rows = self.ak_provider.fetch_concepts_and_industries(d)
                         if concept_rows:
                             self._upsert_rows(db, ConceptDaily, concept_rows, ["trade_date", "concept_type", "concept_name"])
                             stats["concepts_count"] = len(concept_rows)
-
                     compute_sentiment_and_themes(db, d, spot_breadth if d == target_date else None)
                     db.commit()
-
-                # 用情绪池里带有的行业与流通市值回补股票档案
-                for code_k, info in industry_enrich.items():
-                    st_row = db.get(Stock, code_k)
-                    if st_row:
-                        if info.get("industry") and not st_row.industry:
-                            st_row.industry = info["industry"]
-                        if info.get("circ_mv"):
-                            st_row.circ_mv = info["circ_mv"]
-                db.commit()
 
                 stats["zt_rows"] = total_zt
                 stats["lhb_rows"] = total_lhb
                 stats["sentiment_dates"] = sentiment_dates
 
-                # 3. 运行双引擎选股 + 回填绩效
                 if run_engines:
-                    self._set_live_status(progress=85, message="运行短线题材/连板 + 波段趋势突破双引擎...")
+                    self._set_live_status(progress=85, message="运行 15 大选股策略...")
                     for d in sentiment_dates:
                         res = run_all_engines(db, d)
                         if d == target_date:
                             stats["engine_result"] = res
-                    self._set_live_status(progress=95, message="回填历史选股池胜率与溢价追踪...")
                     stats["perf_eval"] = evaluate_all_performance(db)
-
-                status = "partial" if warnings else "success"
-                summary_msg = f"完成 {target_date} 盘后增量与选股池更新（涨停池{total_zt}条，龙虎榜{total_lhb}条）"
-                if warnings:
-                    summary_msg += f"（{len(warnings)}条警告）"
-                stats["warnings"] = warnings
 
                 log_row = db.get(SyncLog, log_id)
                 if log_row:
-                    log_row.status = status
+                    log_row.status = "partial" if warnings else "success"
                     log_row.progress = 100
                     log_row.finished_at = datetime.now()
-                    log_row.message = summary_msg
+                    log_row.message = f"[AkShare备用] 完成 {target_date} 盘后增量更新（涨停{total_zt}条，龙虎榜{total_lhb}条）"
                     log_row.detail_json = json.dumps(stats, ensure_ascii=False)
-
             return {"status": "success" if not warnings else "partial", **stats}
         except Exception as exc:
-            logger.exception("Daily sync failed")
+            logger.exception("AkShare daily sync failed")
             if log_id:
                 with session_scope() as db:
                     log_row = db.get(SyncLog, log_id)
@@ -328,7 +599,7 @@ class SyncManager:
             self._clear_live_status()
 
     # ------------------------------------------------------------------
-    # 核心任务 2：历史前复权日线底座回补（支持高速腾讯/Baostock双源与断点续传）
+    # 核心任务 2：历史前复权日线底座回补（默认同花顺批量前复权，保留腾讯/Baostock备用）
     # ------------------------------------------------------------------
     def run_backfill_baostock(
         self,
@@ -336,14 +607,18 @@ class SyncManager:
         limit_stocks: Optional[int] = None,
         resume: bool = True,
         run_engines_after: bool = True,
-        provider_mode: str = "fast",  # "fast"(腾讯4并发+Baostock回退) | "baostock"(纯Baostock)
+        provider_mode: str = "ths",  # "ths"(同花顺官方批量前复权) | "fast"(腾讯+Baostock) | "baostock"
     ) -> Dict[str, Any]:
+        if provider_mode == "ths" and not self.ths_provider.is_configured():
+            provider_mode = "fast"
+
+        task_type = "backfill_ths" if provider_mode == "ths" else "backfill_baostock"
         with self._task_lock:
             if self._active_task and self._active_task.get("running"):
                 raise RuntimeError(f"已有任务运行中: {self._active_task.get('task_type')}")
             self._active_task = {
                 "running": True,
-                "task_type": "backfill_baostock",
+                "task_type": task_type,
                 "progress": 1,
                 "done": 0,
                 "total": 0,
@@ -354,12 +629,7 @@ class SyncManager:
         log_id: Optional[int] = None
         try:
             with session_scope() as db:
-                log = SyncLog(
-                    task_type="backfill_baostock",
-                    status="running",
-                    progress=1,
-                    message="准备股票列表与回补队列...",
-                )
+                log = SyncLog(task_type=task_type, status="running", progress=1, message="准备股票列表与回补队列...")
                 db.add(log)
                 db.flush()
                 log_id = log.id
@@ -368,26 +638,22 @@ class SyncManager:
                 if cal_cnt < 100:
                     self.sync_trade_calendar(db)
 
-                end_date = self.get_latest_open_trade_date(db)
+                end_date = self.get_latest_open_trade_date(db, include_today_before_close=True)
                 start_date = (date.fromisoformat(end_date) - timedelta(days=int(years * 365))).isoformat()
 
                 stock_cnt = db.scalar(select(func.count(Stock.code))) or 0
                 if stock_cnt < 100:
                     self._set_live_status(progress=3, message="拉取全市场A股名单...")
-                    self.sync_stock_basics(db)
+                    stocks = self.ths_provider.fetch_stock_list() if self.ths_provider.is_configured() else self.ak_provider.fetch_stock_list()
+                    if stocks:
+                        self._upsert_stock_preserving_meta(db, stocks)
+                        db.commit()
 
-                # 优先回补近期涨停/炸板股 + 当日成交额靠前的活跃非ST主板/创业板股票
-                zt_recent_codes = set(
-                    db.scalars(select(LimitPoolDaily.code).distinct()).all()
-                )
+                zt_recent_codes = set(db.scalars(select(LimitPoolDaily.code).distinct()).all())
                 latest_amt_map = dict(
-                    db.execute(
-                        select(DailyBar.code, DailyBar.amount).where(DailyBar.trade_date == end_date)
-                    ).all()
+                    db.execute(select(DailyBar.code, DailyBar.amount).where(DailyBar.trade_date == end_date)).all()
                 )
-                all_stocks = db.scalars(
-                    select(Stock).where(Stock.bs_code.isnot(None), Stock.is_active == True)  # noqa: E712
-                ).all()
+                all_stocks = db.scalars(select(Stock).where(Stock.is_active == True)).all()  # noqa: E712
 
                 already_done_codes = set()
                 if resume:
@@ -409,15 +675,20 @@ class SyncManager:
                     mv = -(s.circ_mv or 0.0)
                     return (in_zt, is_st, board_prio, amt, mv, s.code)
 
-                candidates = [s for s in all_stocks if s.code not in already_done_codes]
+                candidates = [s for s in all_stocks if s.code not in already_done_codes and to_ths_code(s.code)]
                 candidates.sort(key=_priority_key)
                 if limit_stocks and limit_stocks > 0:
                     candidates = candidates[:limit_stocks]
 
-                target_stocks = [(s.code, s.bs_code) for s in candidates if s.bs_code]
+                target_codes = [s.code for s in candidates]
+                target_pairs = [(s.code, s.bs_code) for s in candidates if s.bs_code]
 
-            total = len(target_stocks)
-            mode_label = "高速前复权(腾讯+Baostock回退)" if provider_mode == "fast" else "Baostock标准前复权"
+            total = len(target_codes) if provider_mode == "ths" else len(target_pairs)
+            mode_label = {
+                "ths": "同花顺官方批量前复权API",
+                "fast": "腾讯高速+Baostock回退",
+                "baostock": "Baostock标准源",
+            }.get(provider_mode, provider_mode)
             self._set_live_status(
                 total=total,
                 done=0,
@@ -426,98 +697,120 @@ class SyncManager:
             )
 
             buffer_bars: List[Dict[str, Any]] = []
-            circ_mv_estimates: Dict[str, float] = {}
+            circ_mv_updates: Dict[str, float] = {}
             bars_written = 0
             ok_count = 0
-            fail_codes: List[str] = []
+            fail_count = 0
             buf_lock = threading.Lock()
 
             def _flush_buffer():
                 nonlocal bars_written
                 with buf_lock:
-                    if not buffer_bars:
+                    if not buffer_bars and not circ_mv_updates:
                         return
                     to_write = list(buffer_bars)
-                    mv_copy = dict(circ_mv_estimates)
+                    mv_copy = dict(circ_mv_updates)
                     buffer_bars.clear()
-                    circ_mv_estimates.clear()
-
+                    circ_mv_updates.clear()
                 with session_scope() as wdb:
-                    bars_written += self._upsert_rows(wdb, DailyBar, to_write, ["code", "trade_date"], chunk_size=1000)
+                    if to_write:
+                        bars_written += self._upsert_rows(wdb, DailyBar, to_write, ["code", "trade_date"], chunk_size=1000)
                     for c_code, mv_val in mv_copy.items():
                         st_obj = wdb.get(Stock, c_code)
-                        if st_obj and (not st_obj.circ_mv or st_obj.circ_mv <= 0):
+                        if st_obj and mv_val > 0:
                             st_obj.circ_mv = mv_val
 
-            def _record_bars(pure_code: str, bars: List[Dict[str, Any]], idx: int):
-                nonlocal ok_count
-                if bars:
-                    ok_count += 1
-                    last_b = bars[-1]
-                    # 由最新一日成交额与换手率推算流通市值(亿元)，补齐波段市值过滤条件
-                    amt = last_b.get("amount") or 0.0
-                    turn = last_b.get("turnover") or 0.0
-                    est_mv = round(amt / (turn / 100.0) / 1e8, 2) if (amt > 0 and turn > 0.01) else None
+            if provider_mode == "ths":
+                # 顺手通过同花顺竞价接口拿官方流通市值（100只/次，极快）
+                mv_map = self.ths_provider.fetch_auction_snapshot(target_codes)
+                for c_k, info in mv_map.items():
+                    if info.get("circ_mv"):
+                        circ_mv_updates[c_k] = info["circ_mv"]
+
+                def _on_ths_batch(batch_map: Dict[str, List[Dict[str, Any]]], done_n: int, tot_n: int):
+                    nonlocal ok_count, fail_count
                     with buf_lock:
-                        buffer_bars.extend(bars)
-                        if est_mv and 1.0 <= est_mv <= 50000.0:
-                            circ_mv_estimates[pure_code] = est_mv
-                else:
-                    fail_codes.append(pure_code)
+                        for c_k, blist in batch_map.items():
+                            if blist:
+                                ok_count += 1
+                                # 若缺换手率但有官方流通市值，自动补算换手率(%)
+                                cmv = mv_map.get(c_k, {}).get("circ_mv")
+                                if cmv and cmv > 0:
+                                    cmv_yuan = cmv * 1e8
+                                    for b in blist:
+                                        if b.get("turnover") is None and b.get("amount"):
+                                            b["turnover"] = round(b["amount"] / cmv_yuan * 100.0, 2)
+                                buffer_bars.extend(blist)
+                            else:
+                                fail_count += 1
+                    if len(buffer_bars) >= 6000 or done_n >= tot_n:
+                        _flush_buffer()
+                    prog = 5 + int((done_n / max(tot_n, 1)) * 88)
+                    self._set_live_status(
+                        done=done_n,
+                        total=tot_n,
+                        progress=prog,
+                        message=f"[同花顺批量前复权] 进度 {done_n}/{tot_n}，已落库 {bars_written} 条日线",
+                    )
 
-                if len(buffer_bars) >= 5000 or idx % 30 == 0 or idx == total:
-                    _flush_buffer()
-                prog = 5 + int((idx / max(total, 1)) * 88)
-                self._set_live_status(
-                    done=idx,
-                    total=total,
-                    progress=prog,
-                    message=f"历史日线回补 {idx}/{total} ({pure_code})，已落库 {bars_written} 条前复权K线",
-                )
-                if log_id and (idx % 60 == 0 or idx == total):
-                    with session_scope() as udb:
-                        lr = udb.get(SyncLog, log_id)
-                        if lr:
-                            lr.progress = prog
-                            lr.message = f"回补进度 {idx}/{total}，已落库 {bars_written} 条前复权日线"
-
-            if provider_mode == "baostock":
-                bs_codes = [bs_c for _, bs_c in target_stocks]
-                self.bs_provider.fetch_batch_daily_bars(
-                    bs_codes,
+                self.ths_provider.fetch_batch_daily_bars(
+                    target_codes,
                     start_date,
                     end_date,
-                    on_stock_done=lambda bc, b, i, _t: _record_bars(bc.split(".", 1)[1], b, i),
+                    batch_size=10,
+                    max_workers=4,
+                    on_batch_done=_on_ths_batch,
                 )
+            elif provider_mode == "baostock":
+                def _rec_bs(bc: str, bars: List[Dict[str, Any]], idx: int, tot: int):
+                    nonlocal ok_count, fail_count
+                    if bars:
+                        ok_count += 1
+                        with buf_lock:
+                            buffer_bars.extend(bars)
+                    else:
+                        fail_count += 1
+                    if len(buffer_bars) >= 5000 or idx % 30 == 0 or idx == tot:
+                        _flush_buffer()
+                    prog = 5 + int((idx / max(tot, 1)) * 88)
+                    self._set_live_status(done=idx, total=tot, progress=prog, message=f"Baostock 回补 {idx}/{tot}，已落库 {bars_written} 条")
+
+                self.bs_provider.fetch_batch_daily_bars([bc for _, bc in target_pairs], start_date, end_date, on_stock_done=_rec_bs)
             else:
-                # 腾讯高速前复权并发拉取（4 线程平衡速度与稳定），失败个股自动转 Baostock 补救
-                def _fetch_one(pure_code: str, bs_code: str):
+                def _fetch_one_fast(pc: str, bc: str):
                     try:
-                        b = self.ak_provider.fetch_daily_bars_tx(pure_code, start_date, end_date)
+                        b = self.ak_provider.fetch_daily_bars_tx(pc, start_date, end_date)
                         if b:
-                            return pure_code, b
+                            return pc, b
                     except Exception:
                         pass
                     try:
-                        b = self.bs_provider.fetch_daily_bars(bs_code, start_date, end_date)
-                        return pure_code, b
+                        return pc, self.bs_provider.fetch_daily_bars(bc, start_date, end_date)
                     except Exception:
-                        return pure_code, []
+                        return pc, []
 
                 done_idx = 0
                 with ThreadPoolExecutor(max_workers=4) as pool:
-                    futures = [pool.submit(_fetch_one, pc, bc) for pc, bc in target_stocks]
-                    for fut in as_completed(futures):
+                    for fut in as_completed([pool.submit(_fetch_one_fast, pc, bc) for pc, bc in target_pairs]):
                         done_idx += 1
                         pc, bars = fut.result()
-                        _record_bars(pc, bars, done_idx)
+                        if bars:
+                            ok_count += 1
+                            with buf_lock:
+                                buffer_bars.extend(bars)
+                        else:
+                            fail_count += 1
+                        if len(buffer_bars) >= 5000 or done_idx % 30 == 0 or done_idx == total:
+                            _flush_buffer()
+                        prog = 5 + int((done_idx / max(total, 1)) * 88)
+                        self._set_live_status(done=done_idx, total=total, progress=prog, message=f"高速双源回补 {done_idx}/{total}，已落库 {bars_written} 条")
 
             _flush_buffer()
 
             engine_res = None
             perf_res = None
             if run_engines_after:
-                self._set_live_status(progress=95, message="历史日线回补完成，正在重算双引擎选股池与历史胜率...")
+                self._set_live_status(progress=95, message="回补完成，重算 15 大选股策略与历史胜率...")
                 with session_scope() as edb:
                     recent_dates = self.get_recent_open_dates(edb, end_date, n=5)
                     for d in recent_dates:
@@ -533,7 +826,7 @@ class SyncManager:
                 "end_date": end_date,
                 "stocks_processed": total,
                 "stocks_ok": ok_count,
-                "stocks_failed": len(fail_codes),
+                "stocks_failed": fail_count,
                 "stocks_skipped_resume": len(already_done_codes),
                 "bars_written": bars_written,
                 "engine_result": engine_res,
@@ -543,10 +836,10 @@ class SyncManager:
                 with session_scope() as fdb:
                     lr = fdb.get(SyncLog, log_id)
                     if lr:
-                        lr.status = "success" if len(fail_codes) == 0 else "partial"
+                        lr.status = "success" if fail_count == 0 else "partial"
                         lr.progress = 100
                         lr.finished_at = datetime.now()
-                        lr.message = f"回补完成：{ok_count}/{total}只股票，落库 {bars_written} 条前复权日线"
+                        lr.message = f"[{mode_label}] 回补完成：{ok_count}/{total}只股票，落库 {bars_written} 条前复权日线"
                         lr.detail_json = json.dumps(result, ensure_ascii=False)
             return result
         except Exception as exc:
@@ -562,25 +855,36 @@ class SyncManager:
         finally:
             self._clear_live_status()
 
-    def start_daily_sync_async(self, trade_date: Optional[str] = None, recent_sentiment_days: int = 5) -> Dict[str, Any]:
+    # ------------------------------------------------------------------
+    # 异步启动封装
+    # ------------------------------------------------------------------
+    def start_daily_sync_async(
+        self,
+        trade_date: Optional[str] = None,
+        recent_sentiment_days: int = 5,
+        source: str = "ths",
+    ) -> Dict[str, Any]:
         status = self.get_live_status()
         if status.get("running"):
             return {"started": False, "message": "已有同步任务正在运行", "status": status}
 
+        use_ths = source == "ths" and self.ths_provider.is_configured()
+        fn = self.run_daily_sync_ths if use_ths else self.run_daily_sync_akshare
         t = threading.Thread(
             target=self._safe_run,
-            args=(self.run_daily_sync_akshare, trade_date, recent_sentiment_days, True),
+            args=(fn, trade_date, recent_sentiment_days, True),
             daemon=True,
         )
         t.start()
-        return {"started": True, "message": "已启动盘后增量与情绪池同步任务"}
+        label = "同花顺实时 API" if use_ths else "AkShare 备用源"
+        return {"started": True, "message": f"已启动 [{label}] 实时/盘后同步任务"}
 
     def start_backfill_async(
         self,
         years: float = 2.0,
         limit_stocks: Optional[int] = None,
         resume: bool = True,
-        provider_mode: str = "fast",
+        provider_mode: str = "ths",
     ) -> Dict[str, Any]:
         status = self.get_live_status()
         if status.get("running"):
@@ -602,15 +906,15 @@ class SyncManager:
             pass
 
     @staticmethod
-    def _upsert_stock_spot_preserving_industry(db: Session, rows: List[Dict[str, Any]]) -> None:
-        """更新股票基础档案时保留已有 industry 与非空市值。"""
+    def _upsert_stock_preserving_meta(db: Session, rows: List[Dict[str, Any]]) -> None:
+        """更新股票基础档案时保留已有中文名称、行业与非空市值。"""
         for i in range(0, len(rows), 500):
             batch = rows[i:i + 500]
             stmt = sqlite_insert(Stock).values(batch)
             stmt = stmt.on_conflict_do_update(
                 index_elements=["code"],
                 set_={
-                    "name": stmt.excluded.name,
+                    "name": func.coalesce(stmt.excluded.name, Stock.name),
                     "board": stmt.excluded.board,
                     "is_st": stmt.excluded.is_st,
                     "is_active": stmt.excluded.is_active,

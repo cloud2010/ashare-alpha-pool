@@ -17,14 +17,15 @@ def main():
     parser = argparse.ArgumentParser(description="A股选股池 CLI 工具")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_daily = sub.add_parser("daily", help="拉取 AkShare 当日增量 + 近N日短线情绪/连板/龙虎榜并运行双引擎")
-    p_daily.add_argument("--date", default=None, help="指定交易日 YYYY-MM-DD（默认最新收盘交易日）")
+    p_daily = sub.add_parser("daily", help="拉取实时/盘后增量 + 近N日短线情绪/连板/龙虎榜并运行15策略")
+    p_daily.add_argument("--date", default=None, help="指定交易日 YYYY-MM-DD（默认最新交易日）")
     p_daily.add_argument("--days", type=int, default=5, help="同步近 N 个交易日涨停情绪池与龙虎榜")
+    p_daily.add_argument("--source", choices=["ths", "akshare"], default="ths", help="数据源：ths(同花顺实时API) 或 akshare")
 
-    p_back = sub.add_parser("backfill", help="回补近 N 年前复权日线（支持高速腾讯+Baostock回退 或 纯Baostock）")
+    p_back = sub.add_parser("backfill", help="回补近 N 年前复权日线（默认同花顺批量前复权API）")
     p_back.add_argument("--years", type=float, default=2.0, help="回补年数（默认 2 年）")
     p_back.add_argument("--limit", type=int, default=0, help="限制回补股票数（0 表示全市场）")
-    p_back.add_argument("--mode", choices=["fast", "baostock"], default="fast", help="回补源模式：fast(高速) 或 baostock")
+    p_back.add_argument("--mode", choices=["ths", "fast", "baostock"], default="ths", help="回补源模式：ths / fast / baostock")
     p_back.add_argument("--no-resume", action="store_true", help="强制全量重拉，不跳过已落库股票")
 
     p_run = sub.add_parser("run", help="仅使用本地已落库数据重算双引擎选股池与历史胜率")
@@ -34,11 +35,18 @@ def main():
     init_db()
 
     if args.cmd == "daily":
-        res = sync_manager.run_daily_sync_akshare(
-            trade_date=args.date,
-            recent_sentiment_days=args.days,
-            run_engines=True,
-        )
+        if args.source == "ths" and sync_manager.ths_provider.is_configured():
+            res = sync_manager.run_daily_sync_ths(
+                trade_date=args.date,
+                recent_sentiment_days=args.days,
+                run_engines=True,
+            )
+        else:
+            res = sync_manager.run_daily_sync_akshare(
+                trade_date=args.date,
+                recent_sentiment_days=args.days,
+                run_engines=True,
+            )
         print(json.dumps(res, ensure_ascii=False, indent=2))
     elif args.cmd == "backfill":
         res = sync_manager.run_backfill_baostock(

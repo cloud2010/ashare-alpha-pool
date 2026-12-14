@@ -9,6 +9,8 @@ import {
   Loader2,
   Calendar,
   Zap,
+  Sun,
+  Moon,
 } from 'lucide-react'
 import { api } from './api/client'
 import type { OverviewResponse, PoolPickItem, StrategyCatalogItem } from './types'
@@ -23,6 +25,11 @@ import { BriefModal } from './components/BriefModal'
 import { AuctionRadarModal } from './components/AuctionRadarModal'
 
 type NavTab = 'workbench' | 'performance' | 'strategies' | 'sync'
+type ThemeMode = 'light' | 'dark'
+
+function getInitialTheme(): ThemeMode {
+  return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
+}
 
 export default function App() {
   const [nav, setNav] = useState<NavTab>('workbench')
@@ -40,6 +47,16 @@ export default function App() {
   const [auctionOpen, setAuctionOpen] = useState(false)
   const [syncLiveRunning, setSyncLiveRunning] = useState(false)
   const [catalog, setCatalog] = useState<StrategyCatalogItem[]>([])
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme)
+  const [primarySource, setPrimarySource] = useState<'ths' | 'akshare' | null>(null)
+
+  useEffect(() => {
+    const root = document.documentElement
+    if (theme === 'dark') root.classList.add('dark')
+    else root.classList.remove('dark')
+    root.style.colorScheme = theme
+    localStorage.setItem('ashare-theme', theme)
+  }, [theme])
 
   useEffect(() => {
     api
@@ -96,7 +113,10 @@ export default function App() {
     const check = () => {
       api
         .getSyncStatus()
-        .then((s) => setSyncLiveRunning(s.live.running))
+        .then((s) => {
+          setSyncLiveRunning(s.live.running)
+          setPrimarySource(s.data_source?.primary ?? null)
+        })
         .catch(() => {})
     }
     check()
@@ -121,9 +141,9 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0b0f17] text-slate-100">
+    <div className="min-h-screen bg-terminal-bg text-slate-900 dark:text-slate-100">
       {/* 顶部终端导航栏 */}
-      <header className="sticky top-0 z-30 border-b border-terminal-border bg-[#0b0f17]/95 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-terminal-border bg-white/90 backdrop-blur dark:bg-[#0b0f17]/95">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5">
           <div className="flex items-center gap-5">
             <div className="flex items-center gap-2">
@@ -131,8 +151,21 @@ export default function App() {
                 A
               </div>
               <div>
-                <div className="text-sm font-bold tracking-tight text-white">A股选股池 · 双引擎复盘台</div>
-                <div className="text-[10px] text-slate-400">短线题材连板 × 波段趋势突破 · 零成本本地库</div>
+                <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">A股选股池 · 双引擎复盘台</div>
+                <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                  <span>短线题材连板 × 波段趋势突破</span>
+                  {primarySource && (
+                    <span
+                      className={`rounded px-1 py-px font-medium ${
+                        primarySource === 'ths'
+                          ? 'bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-700/60 dark:text-slate-300'
+                      }`}
+                    >
+                      {primarySource === 'ths' ? '同花顺实时 API' : 'AkShare 备用源'}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -150,13 +183,15 @@ export default function App() {
                     key={item.id}
                     onClick={() => setNav(item.id as NavTab)}
                     className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition ${
-                      active ? 'bg-slate-700/90 text-white' : 'text-slate-400 hover:text-slate-200'
+                      active
+                        ? 'bg-slate-900 text-white dark:bg-slate-700/90'
+                        : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" />
                     <span>{item.label}</span>
                     {item.id === 'sync' && syncLiveRunning && (
-                      <span className="h-2 w-2 animate-pulse rounded-full bg-sky-400" />
+                      <span className="h-2 w-2 animate-pulse rounded-full bg-sky-500 dark:bg-sky-400" />
                     )}
                   </button>
                 )
@@ -167,11 +202,11 @@ export default function App() {
           <div className="flex items-center gap-2 text-xs">
             {/* 复盘交易日选择 */}
             <div className="flex items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-panel px-2.5 py-1.5">
-              <Calendar className="h-3.5 w-3.5 text-slate-400" />
+              <Calendar className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
               <select
                 value={activeDate || overview?.active_date || ''}
                 onChange={(e) => setActiveDate(e.target.value || null)}
-                className="bg-transparent font-mono text-xs text-slate-100 focus:outline-none"
+                className="bg-transparent font-mono text-xs text-slate-800 focus:outline-none dark:text-slate-100"
               >
                 {(overview?.available_dates ?? []).length === 0 ? (
                   <option value="" className="bg-terminal-panel">
@@ -190,13 +225,13 @@ export default function App() {
             <button
               onClick={handleRerunEngines}
               disabled={runningEngines || !overview?.active_date}
-              className="flex items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-panel px-3 py-1.5 font-medium text-slate-200 transition hover:border-slate-500 disabled:opacity-40"
+              className="flex items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-panel px-3 py-1.5 font-medium text-slate-700 transition hover:border-slate-400 disabled:opacity-40 dark:text-slate-200 dark:hover:border-slate-500"
               title="按当前策略参数重新计算所选交易日的选股池"
             >
               {runningEngines ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-rose-400" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-rose-500 dark:text-rose-400" />
               ) : (
-                <Play className="h-3.5 w-3.5 text-rose-400" />
+                <Play className="h-3.5 w-3.5 text-rose-500 dark:text-rose-400" />
               )}
               <span>重算选股池</span>
             </button>
@@ -204,20 +239,29 @@ export default function App() {
             <button
               onClick={() => setAuctionOpen(true)}
               disabled={!overview?.active_date}
-              className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 font-medium text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-40"
+              className="flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-medium text-amber-700 transition hover:bg-amber-100 disabled:opacity-40 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200 dark:hover:bg-amber-500/20"
               title="查看昨日炸板/烂板/断板标的的 9:25 集合竞价弱转强确认清单"
             >
-              <Zap className="h-3.5 w-3.5 text-amber-400" />
+              <Zap className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
               <span>竞价弱转强</span>
             </button>
 
             <button
               onClick={() => setBriefOpen(true)}
               disabled={!overview?.active_date}
-              className="flex items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-panel px-3 py-1.5 font-medium text-slate-200 transition hover:border-slate-500 disabled:opacity-40"
+              className="flex items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-panel px-3 py-1.5 font-medium text-slate-700 transition hover:border-slate-400 disabled:opacity-40 dark:text-slate-200 dark:hover:border-slate-500"
             >
-              <FileText className="h-3.5 w-3.5 text-amber-400" />
+              <FileText className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
               <span>早报预览</span>
+            </button>
+
+            <button
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              className="flex h-[30px] w-[30px] items-center justify-center rounded-lg border border-terminal-border bg-terminal-panel text-slate-600 transition hover:border-slate-400 hover:text-slate-900 dark:text-slate-300 dark:hover:border-slate-500 dark:hover:text-white"
+              title={theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'}
+              aria-label="切换主题"
+            >
+              {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </button>
           </div>
         </div>
@@ -262,7 +306,7 @@ export default function App() {
                 />
               </div>
               <div className="xl:sticky xl:top-16 xl:col-span-5">
-                <KlinePanel code={selectedCode} activeDate={activeDate || overview?.active_date} />
+                <KlinePanel code={selectedCode} activeDate={activeDate || overview?.active_date} theme={theme} />
               </div>
             </div>
           </div>
@@ -290,7 +334,7 @@ export default function App() {
       </main>
 
       <footer className="mt-6 border-t border-terminal-border/60 py-3 text-center text-[11px] text-slate-500">
-        数据来源：Baostock（前复权历史日线）+ AkShare（盘后增量/情绪/连板/龙虎榜）· 仅供个人量化复盘研究，不构成任何投资建议
+        数据来源：同花顺官方实时金融数据 API（行情/前复权K线/涨停池/龙虎榜/行业概念/竞价）· AkShare / Baostock 备用 · 仅供个人量化复盘研究，不构成任何投资建议
       </footer>
 
       <BriefModal

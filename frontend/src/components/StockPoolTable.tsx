@@ -67,7 +67,9 @@ export const StockPoolTable: React.FC<Props> = ({
                 onStrategyChange('all')
               }}
               className={`rounded-md px-3 py-1.5 font-medium transition ${
-                engine === 'all' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+                engine === 'all'
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               全部 ({shortTermCount + swingCount})
@@ -78,7 +80,9 @@ export const StockPoolTable: React.FC<Props> = ({
                 onStrategyChange('all')
               }}
               className={`rounded-md px-3 py-1.5 font-medium transition ${
-                engine === 'short_term' ? 'bg-rose-500/25 text-rose-200' : 'text-slate-400 hover:text-slate-200'
+                engine === 'short_term'
+                  ? 'bg-rose-50 text-rose-700 shadow-sm dark:bg-rose-500/25 dark:text-rose-200'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               短线题材 / 连板 ({shortTermCount})
@@ -89,7 +93,9 @@ export const StockPoolTable: React.FC<Props> = ({
                 onStrategyChange('all')
               }}
               className={`rounded-md px-3 py-1.5 font-medium transition ${
-                engine === 'swing' ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400 hover:text-slate-200'
+                engine === 'swing'
+                  ? 'bg-sky-50 text-sky-700 shadow-sm dark:bg-sky-500/25 dark:text-sky-200'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               波段趋势突破 ({swingCount})
@@ -102,45 +108,45 @@ export const StockPoolTable: React.FC<Props> = ({
               onClick={() => setOnlyResonance((v) => !v)}
               className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                 onlyResonance
-                  ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
-                  : 'border-terminal-border bg-terminal-bg text-slate-400 hover:text-slate-200'
+                  ? 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-500/60 dark:bg-amber-500/20 dark:text-amber-200'
+                  : 'border-terminal-border bg-terminal-bg text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
               title="仅看当日同时命中 2 个及以上策略的共振强势股"
             >
-              <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+              <Sparkles className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
               <span>仅看共振</span>
             </button>
 
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500" />
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
               <input
                 value={search}
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder="搜代码 / 名称 / 行业..."
-                className="w-40 rounded-lg border border-terminal-border bg-terminal-bg py-1.5 pl-8 pr-2.5 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500/60 focus:outline-none"
+                className="w-40 rounded-lg border border-terminal-border bg-terminal-bg py-1.5 pl-8 pr-2.5 text-xs text-slate-900 placeholder-slate-400 focus:border-sky-500 focus:outline-none dark:text-slate-200 dark:placeholder-slate-500"
               />
             </div>
 
             <button
               onClick={handleCopyCodes}
               disabled={filteredItems.length === 0}
-              className="flex items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-card px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:opacity-40"
+              className="flex items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-card px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:border-slate-400 dark:text-slate-200 dark:hover:border-slate-500 disabled:opacity-40"
               title="复制当前列表所有股票代码，可直接批量粘贴导入通达信/同花顺自选股"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
               <span>{copied ? '已复制代码' : '复制自选代码'}</span>
             </button>
           </div>
         </div>
 
-        {/* 动态 11 子策略胶囊过滤 */}
+        {/* 动态 15 子策略胶囊过滤 */}
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           <button
             onClick={() => onStrategyChange('all')}
             className={`rounded-full border px-2.5 py-0.5 text-[11px] transition ${
               strategyCode === 'all'
-                ? 'border-sky-500/60 bg-sky-500/20 text-sky-200'
-                : 'border-terminal-border bg-terminal-bg text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                ? 'border-sky-500 bg-sky-50 font-medium text-sky-700 dark:border-sky-500/60 dark:bg-sky-500/20 dark:text-sky-200'
+                : 'border-terminal-border bg-terminal-bg text-slate-600 hover:border-slate-400 hover:text-slate-900 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200'
             }`}
           >
             全部子策略
@@ -155,9 +161,9 @@ export const StockPoolTable: React.FC<Props> = ({
                 className={`rounded-full border px-2.5 py-0.5 text-[11px] transition ${
                   strategyCode === st.code
                     ? st.engine === 'short_term'
-                      ? 'border-rose-500/60 bg-rose-500/20 text-rose-200'
-                      : 'border-sky-500/60 bg-sky-500/20 text-sky-200'
-                    : 'border-terminal-border bg-terminal-bg text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                      ? 'border-rose-400 bg-rose-50 font-medium text-rose-700 dark:border-rose-500/60 dark:bg-rose-500/20 dark:text-rose-200'
+                      : 'border-sky-400 bg-sky-50 font-medium text-sky-700 dark:border-sky-500/60 dark:bg-sky-500/20 dark:text-sky-200'
+                    : 'border-terminal-border bg-terminal-bg text-slate-600 hover:border-slate-400 hover:text-slate-900 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200'
                 }`}
               >
                 {st.name}
@@ -171,14 +177,14 @@ export const StockPoolTable: React.FC<Props> = ({
       {/* 股票池表格 */}
       <div className="max-h-[640px] overflow-auto">
         {loading ? (
-          <div className="py-16 text-center text-xs text-slate-400">正在加载选股池...</div>
+          <div className="py-16 text-center text-xs text-slate-500 dark:text-slate-400">正在加载选股池...</div>
         ) : filteredItems.length === 0 ? (
           <div className="py-16 text-center text-xs text-slate-500">
             当前筛选条件下暂无入选标的（可切换策略或前往「数据同步中心」扩大历史日线覆盖范围）
           </div>
         ) : (
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-terminal-card text-[11px] text-slate-400">
+            <thead className="sticky top-0 z-10 bg-terminal-card text-[11px] text-slate-500 dark:text-slate-400">
               <tr className="border-b border-terminal-border">
                 <th className="px-3 py-2.5 font-medium">标的 / 行业</th>
                 <th className="px-2.5 py-2.5 font-medium">命中策略</th>
@@ -187,7 +193,7 @@ export const StockPoolTable: React.FC<Props> = ({
                 <th className="px-3 py-2.5 font-medium">核心标签 & 排雷提示</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-terminal-border/60">
+            <tbody className="divide-y divide-terminal-border/70">
               {filteredItems.map((item) => {
                 const isSelected = selectedCode === item.code
                 const pct = item.pct_chg
@@ -196,13 +202,13 @@ export const StockPoolTable: React.FC<Props> = ({
                     key={`${item.id}-${item.code}`}
                     onClick={() => onSelectStock(item.code)}
                     className={`cursor-pointer transition ${
-                      isSelected ? 'bg-sky-500/15' : 'hover:bg-terminal-hover/70'
+                      isSelected ? 'bg-sky-50/90 dark:bg-sky-500/15' : 'hover:bg-terminal-hover/70'
                     }`}
                   >
                     <td className="px-3 py-2.5 align-top">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-semibold text-slate-100">{item.name}</span>
-                        <span className="font-mono text-[11px] text-slate-400">{item.code}</span>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">{item.name}</span>
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">{item.code}</span>
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
                         <span>{item.industry}</span>
@@ -212,20 +218,22 @@ export const StockPoolTable: React.FC<Props> = ({
 
                     <td className="px-2.5 py-2.5 align-top">
                       <span
-                        className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                        className={`inline-block rounded border px-1.5 py-0.5 text-[11px] font-medium ${
                           item.engine === 'short_term'
-                            ? 'border border-rose-500/30 bg-rose-500/15 text-rose-300'
-                            : 'border border-sky-500/30 bg-sky-500/15 text-sky-300'
+                            ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300'
+                            : 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300'
                         }`}
                       >
                         {item.strategy_name}
                       </span>
                       {item.performance && item.performance.t1_close_pct != null && (
-                        <div className="mt-1 text-[10px] tabular-nums text-slate-400">
+                        <div className="mt-1 text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
                           次日:{' '}
                           <span
                             className={
-                              item.performance.t1_close_pct >= 0 ? 'font-medium text-rose-400' : 'font-medium text-emerald-400'
+                              item.performance.t1_close_pct >= 0
+                                ? 'font-medium text-rose-600 dark:text-rose-400'
+                                : 'font-medium text-emerald-600 dark:text-emerald-400'
                             }
                           >
                             {item.performance.t1_close_pct > 0 ? '+' : ''}
@@ -236,7 +244,9 @@ export const StockPoolTable: React.FC<Props> = ({
                               3日:{' '}
                               <span
                                 className={
-                                  item.performance.t3_close_pct >= 0 ? 'text-rose-400' : 'text-emerald-400'
+                                  item.performance.t3_close_pct >= 0
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-emerald-600 dark:text-emerald-400'
                                 }
                               >
                                 {item.performance.t3_close_pct > 0 ? '+' : ''}
@@ -249,12 +259,16 @@ export const StockPoolTable: React.FC<Props> = ({
                     </td>
 
                     <td className="px-2.5 py-2.5 text-right align-top tabular-nums">
-                      <div className="font-medium text-slate-100">
+                      <div className="font-medium text-slate-900 dark:text-slate-100">
                         {item.close != null ? item.close.toFixed(2) : '--'}
                       </div>
                       <div
                         className={`mt-0.5 font-semibold ${
-                          pct == null ? 'text-slate-400' : pct >= 0 ? 'text-rose-400' : 'text-emerald-400'
+                          pct == null
+                            ? 'text-slate-400'
+                            : pct >= 0
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
                         }`}
                       >
                         {pct != null ? `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%` : '--'}
@@ -265,10 +279,10 @@ export const StockPoolTable: React.FC<Props> = ({
                       <span
                         className={`inline-block rounded-md px-1.5 py-0.5 font-bold ${
                           item.priority === 'HIGH'
-                            ? 'bg-amber-500/20 text-amber-300'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
                             : item.priority === 'MEDIUM'
-                              ? 'bg-slate-700/80 text-slate-200'
-                              : 'bg-slate-800 text-slate-400'
+                              ? 'bg-slate-200/80 text-slate-700 dark:bg-slate-700/80 dark:text-slate-200'
+                              : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
                         }`}
                       >
                         {item.score}
@@ -285,10 +299,10 @@ export const StockPoolTable: React.FC<Props> = ({
                               key={t}
                               className={`rounded px-1.5 py-0.5 text-[10px] ${
                                 isDual
-                                  ? 'border border-fuchsia-500/50 bg-fuchsia-500/20 font-semibold text-fuchsia-200'
+                                  ? 'border border-fuchsia-300 bg-fuchsia-100 font-semibold text-fuchsia-800 dark:border-fuchsia-500/50 dark:bg-fuchsia-500/20 dark:text-fuchsia-200'
                                   : isMulti
-                                    ? 'border border-amber-500/40 bg-amber-500/15 font-medium text-amber-200'
-                                    : 'bg-slate-800/90 text-slate-200'
+                                    ? 'border border-amber-300 bg-amber-100 font-medium text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200'
+                                    : 'bg-slate-100 text-slate-700 dark:bg-slate-800/90 dark:text-slate-200'
                               }`}
                             >
                               {t}
@@ -298,14 +312,14 @@ export const StockPoolTable: React.FC<Props> = ({
                         {item.risk_tags.map((r) => (
                           <span
                             key={r}
-                            className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300"
+                            className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
                           >
                             <AlertTriangle className="h-2.5 w-2.5" />
                             {r}
                           </span>
                         ))}
                       </div>
-                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-400">
+                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
                         {item.reason}
                       </p>
                     </td>
