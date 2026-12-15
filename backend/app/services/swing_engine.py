@@ -4,7 +4,7 @@ import pandas as pd
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app.models import ConceptDaily, DailyBar, Stock, TradeCalendar
+from app.models import ConceptDaily, DailyBar, LhbDaily, SocialHotDaily, Stock, TradeCalendar
 from app.providers.base import classify_board
 
 
@@ -43,15 +43,16 @@ def run_swing_engine(
     params: Dict[str, Any],
 ) -> List[Dict[str, Any]]:
     """
-    引擎 B：波段趋势突破选股池（向量化计算，8 大实战子策略）
-      1) sw_breakout_60:        多头放量平台突破（防追高乖离 + 蓄势加分优化）
-      2) sw_trend_pullback:     强势趋势缩量回踩（MA10强趋势浅踩 + MA20标准回踩双线优化）
-      3) sw_rps_leader:         高RPS趋势主升（增加乖离率与防天量见顶安全阀）
-      4) sw_vcp_tight:          VCP缩量蓄势潜伏（突破前夜振幅+量能同步收敛）
-      5) sw_ma_converge_launch: 均线粘合放量启动（MA5/10/20/60粘合后一阳穿多线）
-      6) sw_macd_zero_golden:   MACD零轴上金叉（中期多头趋势中继加速）
-      7) sw_bottom_reversal_obv:底部放量反转OBV新高（站上MA60生命线 + OBV率先创60日新高）
-      8) sw_doji_double_bottom: 缩量十字星/双针探底（关键支撑位极致缩量止跌或双长下影筑底）
+    引擎 B：波段趋势突破选股池（向量化计算，9 大实战子策略）
+      1) sw_breakout_60:            多头放量平台突破（防追高乖离 + 蓄势加分优化）
+      2) sw_trend_pullback:         强势趋势缩量回踩（MA10强趋势浅踩 + MA20标准回踩双线优化）
+      3) sw_rps_leader:             高RPS趋势主升（增加乖离率与防天量见顶安全阀）
+      4) sw_vcp_tight:              VCP缩量蓄势潜伏（突破前夜振幅+量能同步收敛）
+      5) sw_ma_converge_launch:     均线粘合放量启动（MA5/10/20/60粘合后一阳穿多线）
+      6) sw_macd_zero_golden:       MACD零轴上金叉（中期多头趋势中继加速）
+      7) sw_bottom_reversal_obv:    底部放量反转OBV新高（站上MA60生命线 + OBV率先创60日新高）
+      8) sw_doji_double_bottom:     缩量十字星/双针探底（关键支撑位极致缩量止跌或双长下影筑底）
+      9) sw_social_trend_resonance: 人气逻辑×趋势共振（雪球本周新增/三端高人气叠加右侧健康趋势）
     """
     if not params.get("enabled", True):
         return []
@@ -867,5 +868,138 @@ def run_swing_engine(
             )
         cands.sort(key=lambda x: x["score"], reverse=True)
         picks.extend(cands[:max_picks])
+
+    # ------------------------------------------------------------------
+    # 子策略 9【新增】：人气逻辑 × 趋势共振 (sw_social_trend_resonance)
+    # ------------------------------------------------------------------
+    if params.get("enable_social_trend", True):
+        social_rows = db.scalars(
+            select(SocialHotDaily).where(SocialHotDaily.trade_date == trade_date)
+        ).all()
+        if social_rows:
+            social_map = {r.code: r for r in social_rows}
+            has_xq_today = any(r.xq_rank is not None for r in social_rows)
+            max_day_platforms = max((r.consensus_count or 1) for r in social_rows)
+            min_amt_yi = float(params.get("social_trend_min_amount_yi", 5.0))
+            max_dist_ma20 = float(params.get("social_trend_max_dist_ma20", 16.0))
+
+            lhb_net_map = {
+                r.code: (r.net_amount or 0.0)
+                for r in db.scalars(select(LhbDaily).where(LhbDaily.trade_date == trade_date)).all()
+            }
+
+            sub_df = today_df[today_df["code"].isin(social_map.keys())].copy()
+            cands = []
+            for _, row in sub_df.iterrows():
+                code_k = row["code"]
+                h = social_map[code_k]
+                # 准入：有雪球数据时优先要求雪球上榜+至少2端共振；未配雪球时要求双端共振或高分新晋飙升
+                if has_xq_today:
+                    if not (h.xq_rank is not None and h.consensus_count >= 2):
+                        continue
+                else:
+                    if max_day_platforms >= 2:
+                        if not (h.consensus_count >= 2 or ((h.hot_score or 0) >= 60.0 and h.is_new_surge)):
+                            continue
+                    else:
+                        if (h.hot_score or 0) < 55.0:
+                            continue
+
+                # 右侧趋势与流动性过滤（避免纯小盘妖股/高位暴涨接盘）
+                if pd.isna(row["ma20"]) or pd.isna(row["ma60"]):
+                    continue
+                if not (row["ma20"] > row["ma60"] and row["close"] > row["ma20"]):
+                    continue
+                if pd.isna(row["dist_ma20_pct"]) or row["dist_ma20_pct"] > max_dist_ma20 or row["dist_ma20_pct"] < -1.5:
+                    continue
+                if (row["amount"] or 0.0) < min_amt_yi * 1e8:
+                    continue
+                pct_v = float(row["pct_chg"]) if pd.notna(row["pct_chg"]) else 0.0
+                if not (1.5 <= pct_v <= 12.5):
+                    continue
+                if row["close"] < row["open"] or row["close_pos"] < 0.50:
+                    continue
+                vol_r = float(row["vol_ratio"]) if pd.notna(row["vol_ratio"]) else 1.0
+                if vol_r < 1.15:
+                    continue
+                ret5_v = float(row["ret_5"]) if pd.notna(row["ret_5"]) else 0.0
+                if ret5_v > 25.0:
+                    continue
+                if lhb_net_map.get(code_k, 0.0) < -4e7:
+                    continue  # 剔除散户热+龙虎榜主力大额出货
+
+                meta = stock_meta[code_k]
+                in_strong = bool(meta.industry and meta.industry in strong_industries)
+                if require_strong_sector and strong_industries and not in_strong:
+                    continue
+
+                score = 54.0 + min(18.0, (h.hot_score or 50.0) * 0.18)
+                tags: List[str] = []
+                risks: List[str] = []
+
+                if h.consensus_count >= 3:
+                    score += 12.0
+                    tags.append("🔥三端全共振")
+                elif h.consensus_count == 2:
+                    score += 7.0
+                    tags.append("双端人气共振")
+                if h.xq_rank:
+                    score += 6.0
+                    tags.append(f"雪球新#{h.xq_rank}")
+                if h.ths_rank:
+                    tags.append(f"同花顺#{h.ths_rank}")
+                if h.em_rank:
+                    tags.append(f"东财#{h.em_rank}")
+                if h.is_new_surge:
+                    score += 5.0
+                    tags.append("热度新晋扩散")
+
+                if row["ma5"] > row["ma10"] and row["ma10"] > row["ma20"]:
+                    score += 7.0
+                    tags.append("完美多头排列")
+                if pd.notna(row["rps_50"]) and row["rps_50"] >= 75:
+                    score += 6.0
+                    tags.append(f"RPS50={row['rps_50']:.0f}")
+                if in_strong:
+                    score += 7.0
+                    tags.append(f"强行业·{meta.industry}")
+                amt_yi_v = float(row["amount"]) / 1e8
+                if amt_yi_v >= 15.0:
+                    score += 5.0
+                    tags.append(f"容量{amt_yi_v:.1f}亿")
+
+                if (h.consecutive_top_days or 1) >= 3:
+                    score -= 5.0
+                    risks.append(f"连续霸榜({h.consecutive_top_days}日)防一致分歧")
+                if row["dist_ma20_pct"] >= 11.0:
+                    risks.append(f"距MA20乖离+{row['dist_ma20_pct']:.1f}%宜低吸")
+
+                reason = (
+                    f"跨端高人气({h.consensus_count}端·{h.hot_score:.0f}分)叠加多头右侧趋势(MA20>MA60，"
+                    f"乖离+{row['dist_ma20_pct']:.1f}%)，今日放量({vol_r:.2f}倍)收阳+{pct_v:.2f}%，"
+                    f"成交{amt_yi_v:.1f}亿，逻辑与资金趋势共振"
+                )
+                cands.append(
+                    _build_record(
+                        row,
+                        "sw_social_trend_resonance",
+                        "人气逻辑×趋势共振",
+                        score,
+                        tags,
+                        risks,
+                        reason,
+                        extra_metrics={
+                            "hot_score": h.hot_score,
+                            "consensus_count": h.consensus_count,
+                            "ths_rank": h.ths_rank,
+                            "em_rank": h.em_rank,
+                            "xq_rank": h.xq_rank,
+                            "em_rank_chg": h.em_rank_chg,
+                            "is_new_surge": bool(h.is_new_surge),
+                        },
+                    )
+                )
+            cands.sort(key=lambda x: x["score"], reverse=True)
+            picks.extend(cands[:max_picks])
 
     return picks

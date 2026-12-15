@@ -6,7 +6,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import DailyBar, LimitPoolDaily, MarketSentimentDaily, Stock, SyncLog
+from app.models import DailyBar, LimitPoolDaily, MarketSentimentDaily, SocialHotDaily, Stock, SyncLog
 from app.services.sync_service import sync_manager
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
@@ -49,6 +49,7 @@ def get_sync_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
         "oldest_bar_date": db.scalar(select(func.min(DailyBar.trade_date))),
         "sentiment_days": db.scalar(select(func.count(MarketSentimentDaily.trade_date))) or 0,
         "limit_pool_rows": db.scalar(select(func.count(LimitPoolDaily.code))) or 0,
+        "social_hot_rows": db.scalar(select(func.count(SocialHotDaily.code))) or 0,
     }
     return {
         "live": sync_manager.get_live_status(),

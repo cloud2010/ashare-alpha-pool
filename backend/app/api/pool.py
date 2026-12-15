@@ -9,7 +9,7 @@ from app.models import MarketSentimentDaily, PoolPerformance, PoolPick
 from app.services.config_service import get_all_configs
 from app.services.notifier_stub import format_morning_markdown
 from app.services.pool_service import evaluate_all_performance, run_all_engines
-from app.services.short_term_engine import build_auction_radar
+from app.services.short_term_engine import build_auction_radar, build_social_hot_radar
 from app.services.sync_service import sync_manager
 
 router = APIRouter(prefix="/api/pool", tags=["pool"])
@@ -199,4 +199,61 @@ def get_auction_radar(
         global_filters=cfgs["global_filters"],
         params=cfgs["short_term_params"],
         live_spot_map=live_map,
+    )
+
+
+@router.get("/social-hot-radar")
+def get_social_hot_radar(
+    trade_date: Optional[str] = Query(default=None, description="交易日，默认最新情绪日"),
+    live: bool = Query(default=False, description="是否实时拉取同花顺+东财+雪球最新热榜及实时行情"),
+    period: str = Query(default="hour", description="同花顺热榜周期：hour(小时实时榜,适合14:45) | day(24h日榜)"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """三端实时人气热榜雷达：支持盘中/14:45 尾盘一键实时扫描（热榜 + 同花顺百股毫秒级实时行情）。"""
+    target = trade_date or db.scalar(
+        select(MarketSentimentDaily.trade_date).order_by(desc(MarketSentimentDaily.trade_date)).limit(1)
+    ) or sync_manager.get_latest_open_trade_date(db)
+
+    cfgs = get_all_configs(db)
+    live_bundle: Optional[Dict[str, Any]] = None
+    live_spot_map: Optional[Dict[str, Dict[str, Any]]] = None
+
+    # 若指定 live=True，或本地尚无当日落库热榜，则实时抓取三端热榜
+    if not live:
+        snapshot = build_social_hot_radar(
+            db=db,
+            trade_date=target,
+            global_filters=cfgs["global_filters"],
+            params=cfgs["short_term_params"],
+            live_bundle=None,
+            live_spot_map=None,
+        )
+        if snapshot["total"] > 0:
+            snapshot["platforms"] = {
+                "ths": {"active": True, "source": "db_snapshot"},
+                "em": {"active": any(it["em_rank"] or it["em_up_rank"] for it in snapshot["items"]), "source": "db_snapshot"},
+                "xq": {
+                    **sync_manager.social_hot_provider.get_xueqiu_status(),
+                    "active": any(it["xq_rank"] for it in snapshot["items"]),
+                },
+            }
+            return snapshot
+        live = True
+
+    if live:
+        live_bundle = sync_manager.social_hot_provider.fetch_live_hot_bundle(period=period)
+        hot_codes = [it["code"] for it in (live_bundle.get("items") or [])[:120]]
+        if hot_codes and sync_manager.ths_provider.is_configured():
+            try:
+                live_spot_map = sync_manager.ths_provider.fetch_spot_by_codes(hot_codes)
+            except Exception:
+                live_spot_map = None
+
+    return build_social_hot_radar(
+        db=db,
+        trade_date=target,
+        global_filters=cfgs["global_filters"],
+        params=cfgs["short_term_params"],
+        live_bundle=live_bundle,
+        live_spot_map=live_spot_map,
     )

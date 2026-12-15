@@ -148,6 +148,35 @@ class LhbDaily(Base):
     interpretation: Mapped[Optional[str]] = mapped_column(String(256))
 
 
+class SocialHotDaily(Base):
+    """每日三端人气热榜聚合快照（同花顺 × 东方财富 × 雪球本周新增）。"""
+    __tablename__ = "social_hot_daily"
+    __table_args__ = (
+        Index("ix_social_hot_date_score", "trade_date", "hot_score"),
+    )
+
+    trade_date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    code: Mapped[str] = mapped_column(String(12), primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), default="")
+    ths_rank: Mapped[Optional[int]] = mapped_column(Integer)
+    ths_skyrocket_rank: Mapped[Optional[int]] = mapped_column(Integer)
+    ths_rank_chg: Mapped[Optional[int]] = mapped_column(Integer)
+    ths_heat: Mapped[Optional[float]] = mapped_column(Float)
+    em_rank: Mapped[Optional[int]] = mapped_column(Integer)
+    em_up_rank: Mapped[Optional[int]] = mapped_column(Integer)
+    em_rank_chg: Mapped[Optional[int]] = mapped_column(Integer)
+    xq_follow_rank: Mapped[Optional[int]] = mapped_column(Integer)
+    xq_tweet_rank: Mapped[Optional[int]] = mapped_column(Integer)
+    xq_deal_rank: Mapped[Optional[int]] = mapped_column(Integer)
+    xq_rank: Mapped[Optional[int]] = mapped_column(Integer)
+    consensus_count: Mapped[int] = mapped_column(Integer, default=1)
+    hot_score: Mapped[float] = mapped_column(Float, default=0.0)
+    is_new_surge: Mapped[bool] = mapped_column(Boolean, default=False)
+    consecutive_top_days: Mapped[int] = mapped_column(Integer, default=1)
+    tags_json: Mapped[str] = mapped_column(Text, default="[]")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
 class PoolPick(Base):
     """每日选股池记录（双引擎共享，同时作为未来早盘推送数据源）。"""
     __tablename__ = "pool_picks"

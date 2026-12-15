@@ -67,7 +67,7 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-terminal-border bg-terminal-panel p-4">
         <div>
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">策略库管理（{catalog.length || 15} 大选股模型）与风控参数</h2>
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">策略库管理（{catalog.length || 17} 大选股模型）与风控参数</h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             按你的交易账户权限与实盘复盘反馈随时启停子策略、微调阈值，保存后可立即重算验证胜率变化。
           </p>
@@ -150,7 +150,7 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
         {/* 2. 引擎 A：5 大短线题材/连板策略 */}
         <div className="rounded-xl border border-terminal-border bg-terminal-panel p-4">
           <h3 className="border-b border-terminal-border pb-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
-            二、引擎 A：短线题材 / 连板（{stCatalog.length || 7} 策略）
+            二、引擎 A：短线题材 / 连板（{stCatalog.length || 8} 策略）
           </h3>
           <div className="mt-3 space-y-2.5 text-xs">
             {stCatalog.map((item) => (
@@ -249,6 +249,37 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
                   className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">人气最低共振端数</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="3"
+                  value={st.social_min_platforms ?? 2}
+                  onChange={(e) => updateField('short_term_params', 'social_min_platforms', Number(e.target.value))}
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">人气最低综合分(0-100)</label>
+                <input
+                  type="number"
+                  step="2"
+                  value={st.social_min_hot_score ?? 52}
+                  onChange={(e) => updateField('short_term_params', 'social_min_hot_score', Number(e.target.value))}
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">人气防追高5日上限(%)</label>
+                <input
+                  type="number"
+                  step="2"
+                  value={st.social_max_ret5_pct ?? 38}
+                  onChange={(e) => updateField('short_term_params', 'social_max_ret5_pct', Number(e.target.value))}
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -256,7 +287,7 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
         {/* 3. 引擎 B：6 大波段趋势突破策略 */}
         <div className="rounded-xl border border-terminal-border bg-terminal-panel p-4">
           <h3 className="border-b border-terminal-border pb-2 text-xs font-semibold text-sky-700 dark:text-sky-300">
-            三、引擎 B：波段趋势突破（{swCatalog.length || 8} 策略）
+            三、引擎 B：波段趋势突破（{swCatalog.length || 9} 策略）
           </h3>
           <div className="mt-3 space-y-2.5 text-xs">
             {swCatalog.map((item) => (
@@ -363,6 +394,26 @@ export const StrategySettingsView: React.FC<Props> = ({ activeDate, onSavedAndRe
                   step="0.05"
                   value={sw.doji_max_vol_ratio ?? 0.78}
                   onChange={(e) => updateField('swing_params', 'doji_max_vol_ratio', Number(e.target.value))}
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">人气趋势最小成交额(亿)</label>
+                <input
+                  type="number"
+                  step="1"
+                  value={sw.social_trend_min_amount_yi ?? 5.0}
+                  onChange={(e) => updateField('swing_params', 'social_trend_min_amount_yi', Number(e.target.value))}
+                  className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">人气趋势MA20乖离上限(%)</label>
+                <input
+                  type="number"
+                  step="1"
+                  value={sw.social_trend_max_dist_ma20 ?? 16.0}
+                  onChange={(e) => updateField('swing_params', 'social_trend_max_dist_ma20', Number(e.target.value))}
                   className="mt-1 w-full rounded border border-terminal-border bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>

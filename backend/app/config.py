@@ -58,9 +58,59 @@ def load_ths_api_key() -> Tuple[Optional[str], Optional[str]]:
                     return val, label
     return None, None
 
-# 全量策略注册目录（15 大选股模型：7 短线 + 8 波段，前后端统一动态读取）
+
+def load_xueqiu_cookie() -> Tuple[Optional[str], Optional[str]]:
+    """
+    安全读取可选的雪球登录态 Cookie（XUEQIU_COOKIE / XQ_A_TOKEN）。
+    查找顺序：环境变量 -> 项目 .env -> 用户主目录 ~/env / ~/.env。
+    返回值：(cookie_header, source_label)，绝不在日志或接口中回显明文。
+    """
+    for env_name in ("XUEQIU_COOKIE", "XQ_A_TOKEN"):
+        val = os.environ.get(env_name, "").strip()
+        if val:
+            cookie = val if "=" in val else f"xq_a_token={val}"
+            return cookie, f"env:{env_name}"
+
+    candidates = [
+        (PROJECT_ROOT / ".env", ".env"),
+        (Path.home() / "env", "~/env"),
+        (Path.home() / ".env", "~/.env"),
+    ]
+    seen = set()
+    for p, label in candidates:
+        try:
+            key_path = str(p.resolve())
+        except Exception:
+            key_path = str(p)
+        if key_path in seen:
+            continue
+        seen.add(key_path)
+        if not p.is_file():
+            continue
+        try:
+            content = p.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        for raw in content.splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k_clean = k.strip()
+            if k_clean in ("XUEQIU_COOKIE", "XQ_A_TOKEN"):
+                val = v.strip().strip('"').strip("'")
+                if val:
+                    cookie = val if "=" in val else f"xq_a_token={val}"
+                    return cookie, label
+    return None, None
+
+# 全量策略注册目录（17 大选股模型：8 短线 + 9 波段，前后端统一动态读取）
 STRATEGY_CATALOG = [
-    # --- 引擎 A：短线题材 / 连板（7 策略）---
+    # --- 引擎 A：短线题材 / 连板（8 策略）---
     {
         "code": "st_main_first_board",
         "name": "主线强势首板",
@@ -110,7 +160,14 @@ STRATEGY_CATALOG = [
         "toggle_key": "enable_lhb_resonance",
         "desc": "当日龙虎榜大额净买入且强趋势/涨停共振标的，追踪游资与机构真金白银合力方向。",
     },
-    # --- 引擎 B：波段趋势突破（8 策略）---
+    {
+        "code": "st_social_consensus",
+        "name": "三端人气新晋共振",
+        "engine": "short_term",
+        "toggle_key": "enable_social_consensus",
+        "desc": "聚合雪球(本周新增)×同花顺(热榜/飙升)×东财(人气/飙升)跨端共识，叠加热度飙升与强阳承接滤网，自动避坑跌势热搜与主力出货反指。",
+    },
+    # --- 引擎 B：波段趋势突破（9 策略）---
     {
         "code": "sw_breakout_60",
         "name": "多头放量平台突破",
@@ -167,6 +224,13 @@ STRATEGY_CATALOG = [
         "toggle_key": "enable_doji_double_pin",
         "desc": "关键均线或前低支撑位出现极致缩量变盘十字星，或近6日内双长下影二次探底不破低点，止损位极清晰。",
     },
+    {
+        "code": "sw_social_trend_resonance",
+        "name": "人气逻辑×趋势共振",
+        "engine": "swing",
+        "toggle_key": "enable_social_trend",
+        "desc": "捕捉跨端高人气（优先雪球本周新增逻辑扩散，未配自动双端归一化）叠加多头趋势(MA20>MA60)、温和乖离与放量收阳的大容量主升标的。",
+    },
 ]
 
 DEFAULT_GLOBAL_FILTERS = {
@@ -196,13 +260,17 @@ DEFAULT_SHORT_TERM_PARAMS = {
     "wts_min_close_pct": 4.5,       # 弱转强当日最小收涨幅度(%)
     "core_army_min_amount_yi": 20.0,# 中军趋势最小成交额(亿元)
     "core_army_min_pct": 4.0,       # 中军领涨最小涨跌幅(%)
+    "social_min_platforms": 2,      # 人气共振最低平台数(1-3，单端Top10+飙升自动放行)
+    "social_min_hot_score": 52.0,   # 人气共振最低综合人气分(0-100)
+    "social_max_ret5_pct": 38.0,    # 人气防追高5日累计涨幅上限(%)
     "enable_first_board": True,          # 策略1: 主线强势首板
     "enable_relay_ladder": True,         # 策略2: 连板换手接力
-    "enable_weak_to_strong": True,       # 策略3: 弱转强高开反包(新增)
-    "enable_core_army": True,            # 策略4: 中军趋势大成交(新增)
+    "enable_weak_to_strong": True,       # 策略3: 弱转强高开反包
+    "enable_core_army": True,            # 策略4: 中军趋势大成交
     "enable_rebound": True,              # 策略5: 断板承接反包
     "enable_first_limit_breakout": True, # 策略6: 低位首板平台突破
     "enable_lhb_resonance": True,        # 策略7: 龙虎榜主力净买
+    "enable_social_consensus": True,     # 策略8: 三端人气新晋共振(新增)
     "max_picks_per_strategy": 15,
 }
 
@@ -222,6 +290,8 @@ DEFAULT_SWING_PARAMS = {
     "doji_max_vol_ratio": 0.78,     # 缩量十字星最大量比
     "pin_min_lower_shadow_pct": 1.8,# 双针探底最小下影线幅度(%)
     "min_daily_amount_wan": 10000.0,# 最小日成交额(万元，默认1亿)
+    "social_trend_min_amount_yi": 5.0,  # 人气趋势共振最小日成交额(亿元)
+    "social_trend_max_dist_ma20": 16.0, # 人气趋势共振MA20最大乖离上限(%)
     "require_strong_sector": False, # 是否强制要求所属行业排名前30%
     "enable_breakout": True,        # 策略1: 多头放量平台突破
     "enable_pullback": True,        # 策略2: 强势趋势缩量回踩
@@ -229,7 +299,8 @@ DEFAULT_SWING_PARAMS = {
     "enable_vcp_tight": True,       # 策略4: VCP缩量蓄势潜伏
     "enable_ma_converge": True,     # 策略5: 均线粘合放量启动
     "enable_macd_golden": True,     # 策略6: MACD零轴上金叉
-    "enable_bottom_obv": True,      # 策略7: 底部放量反转OBV新高(新增)
-    "enable_doji_double_pin": True, # 策略8: 缩量十字星/双针探底(新增)
+    "enable_bottom_obv": True,      # 策略7: 底部放量反转OBV新高
+    "enable_doji_double_pin": True, # 策略8: 缩量十字星/双针探底
+    "enable_social_trend": True,    # 策略9: 人气逻辑×趋势共振(新增)
     "max_picks_per_strategy": 20,
 }

@@ -15,6 +15,7 @@ from app.models import (
     DailyBar,
     LhbDaily,
     LimitPoolDaily,
+    SocialHotDaily,
     Stock,
     SyncLog,
     TradeCalendar,
@@ -22,6 +23,7 @@ from app.models import (
 from app.providers.akshare_provider import AkShareProvider
 from app.providers.baostock_provider import BaostockProvider
 from app.providers.base import classify_board, to_bs_code
+from app.providers.social_hot_provider import SocialHotProvider, rank_to_score
 from app.providers.ths_provider import ThsFuyaoProvider, to_ths_code
 from app.services.pool_service import evaluate_all_performance, run_all_engines
 from app.services.short_term_engine import compute_sentiment_and_themes
@@ -34,6 +36,7 @@ class SyncManager:
 
     def __init__(self) -> None:
         self.ths_provider = ThsFuyaoProvider()
+        self.social_hot_provider = SocialHotProvider(self.ths_provider)
         self.bs_provider = BaostockProvider()
         self.ak_provider = AkShareProvider()
         self._task_lock = threading.Lock()
@@ -41,9 +44,11 @@ class SyncManager:
 
     def get_source_info(self) -> Dict[str, Any]:
         ths_status = self.ths_provider.get_key_status()
+        xq_status = self.social_hot_provider.get_xueqiu_status()
         return {
             "primary": "ths" if ths_status["configured"] else "akshare",
             "ths": ths_status,
+            "xueqiu": xq_status,
         }
 
     def get_live_status(self) -> Dict[str, Any]:
@@ -410,8 +415,18 @@ class SyncManager:
                 stats["lhb_rows"] = total_lhb
                 stats["sentiment_dates"] = eval_dates
 
+                # 同步多端人气热榜（同花顺热榜+飙升榜 × 东财人气+飙升 × 雪球可选本周新增）
+                self._set_live_status(progress=80, message=f"同步多端人气热榜 ({target_date})...")
+                try:
+                    hist_dates = [d for d in eval_dates if d < target_date]
+                    hot_stat = self.sync_social_hot(db, target_date, period="day", historical_dates=hist_dates)
+                    stats["social_hot"] = hot_stat
+                except Exception as exc:
+                    logger.warning("Social hot sync warning: %s", exc)
+                    warnings.append(f"多端人气热榜同步异常: {exc}")
+
                 if run_engines:
-                    self._set_live_status(progress=85, message="运行 15 大选股策略（短线7 + 波段8 + 双引擎共振）...")
+                    self._set_live_status(progress=86, message="运行 17 大选股策略（短线8 + 波段9 + 双引擎共振）...")
                     for d in eval_dates:
                         res = run_all_engines(db, d)
                         if d == target_date:
@@ -569,8 +584,16 @@ class SyncManager:
                 stats["lhb_rows"] = total_lhb
                 stats["sentiment_dates"] = sentiment_dates
 
+                self._set_live_status(progress=80, message=f"同步多端人气热榜 ({target_date})...")
+                try:
+                    hot_stat = self.sync_social_hot(db, target_date, period="day")
+                    stats["social_hot"] = hot_stat
+                except Exception as exc:
+                    logger.warning("Social hot sync warning: %s", exc)
+                    warnings.append(f"多端人气热榜同步异常: {exc}")
+
                 if run_engines:
-                    self._set_live_status(progress=85, message="运行 15 大选股策略...")
+                    self._set_live_status(progress=86, message="运行 17 大选股策略...")
                     for d in sentiment_dates:
                         res = run_all_engines(db, d)
                         if d == target_date:
@@ -878,6 +901,154 @@ class SyncManager:
         t.start()
         label = "同花顺实时 API" if use_ths else "AkShare 备用源"
         return {"started": True, "message": f"已启动 [{label}] 实时/盘后同步任务"}
+
+    def sync_social_hot(
+        self,
+        db: Session,
+        trade_date: str,
+        period: str = "day",
+        historical_dates: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        同步三端人气热榜（同花顺热榜+飙升 × 东财人气+飙升 × 雪球本周新增可选）至 social_hot_daily：
+          - 可选使用同花顺官方 hot-stock-list-history 补齐最近历史交易日 Top30，支撑连霸天数与新晋飙升判定；
+          - 自动计算连续霸榜天数 (consecutive_top_days) 与跨日空降新晋标记 (is_new_surge)。
+        """
+        hist_written = 0
+        if historical_dates and self.ths_provider.is_configured():
+            for hd in sorted(historical_dates):
+                if hd >= trade_date:
+                    continue
+                exists_cnt = db.scalar(
+                    select(func.count(SocialHotDaily.code)).where(SocialHotDaily.trade_date == hd)
+                ) or 0
+                if exists_cnt >= 15:
+                    continue
+                h_list = self.ths_provider.fetch_hot_stock_history(hd)
+                if not h_list:
+                    continue
+                rows_h = []
+                for it in h_list:
+                    rk = it["rank"]
+                    sc = round(min(95.0, rank_to_score(rk)), 1)
+                    rows_h.append({
+                        "trade_date": hd,
+                        "code": it["code"],
+                        "name": it["name"],
+                        "ths_rank": rk,
+                        "ths_skyrocket_rank": None,
+                        "ths_rank_chg": None,
+                        "ths_heat": None,
+                        "em_rank": None,
+                        "em_up_rank": None,
+                        "em_rank_chg": None,
+                        "xq_follow_rank": None,
+                        "xq_tweet_rank": None,
+                        "xq_deal_rank": None,
+                        "xq_rank": None,
+                        "consensus_count": 1,
+                        "hot_score": sc,
+                        "is_new_surge": False,
+                        "consecutive_top_days": 1,
+                        "tags_json": json.dumps([f"同花顺#{rk}"], ensure_ascii=False),
+                    })
+                if rows_h:
+                    self._upsert_rows(db, SocialHotDaily, rows_h, ["trade_date", "code"])
+                    hist_written += len(rows_h)
+            if hist_written:
+                db.flush()
+
+        bundle = self.social_hot_provider.fetch_live_hot_bundle(period=period)
+        items = bundle.get("items") or []
+        if not items:
+            return {"trade_date": trade_date, "count": 0, "hist_written": hist_written, "platforms": bundle.get("platforms")}
+
+        # 补全东财独有上榜股的中文简称
+        codes = [it["code"] for it in items]
+        name_map = {
+            s.code: s.name
+            for s in db.scalars(select(Stock).where(Stock.code.in_(codes))).all()
+            if s.name
+        }
+
+        # 查询前 5 个交易日热榜历史，计算连续霸榜天数与跨日空降新晋
+        prev_dates = db.scalars(
+            select(SocialHotDaily.trade_date)
+            .where(SocialHotDaily.trade_date < trade_date)
+            .distinct()
+            .order_by(desc(SocialHotDaily.trade_date))
+            .limit(5)
+        ).all()
+
+        prev_top15_by_date: Dict[str, set] = {}
+        prev1_top50: set = set()
+        if prev_dates:
+            prev_rows = db.scalars(
+                select(SocialHotDaily).where(SocialHotDaily.trade_date.in_(prev_dates))
+            ).all()
+            for d_p in prev_dates:
+                prev_top15_by_date[d_p] = set()
+            latest_prev = prev_dates[0]
+            for pr in prev_rows:
+                best_pr = min(
+                    [r for r in (pr.ths_rank, pr.em_rank, pr.xq_rank) if r],
+                    default=999,
+                )
+                if best_pr <= 15:
+                    prev_top15_by_date[pr.trade_date].add(pr.code)
+                if pr.trade_date == latest_prev and best_pr <= 50:
+                    prev1_top50.add(pr.code)
+
+        upsert_rows: List[Dict[str, Any]] = []
+        for it in items:
+            c = it["code"]
+            best_today = min(
+                [r for r in (it["ths_rank"], it["em_rank"], it["xq_rank"]) if r],
+                default=999,
+            )
+            consec = 1 if best_today <= 15 else 0
+            if consec:
+                for d_p in prev_dates:
+                    if c in prev_top15_by_date.get(d_p, set()):
+                        consec += 1
+                    else:
+                        break
+
+            is_surge = bool(it["is_new_surge"])
+            if prev_dates and best_today <= 30 and c not in prev1_top50:
+                is_surge = True
+
+            upsert_rows.append({
+                "trade_date": trade_date,
+                "code": c,
+                "name": name_map.get(c) or it["name"] or c,
+                "ths_rank": it["ths_rank"],
+                "ths_skyrocket_rank": it["ths_skyrocket_rank"],
+                "ths_rank_chg": it["ths_rank_chg"],
+                "ths_heat": it["ths_heat"],
+                "em_rank": it["em_rank"],
+                "em_up_rank": it["em_up_rank"],
+                "em_rank_chg": it["em_rank_chg"],
+                "xq_follow_rank": it["xq_follow_rank"],
+                "xq_tweet_rank": it["xq_tweet_rank"],
+                "xq_deal_rank": it["xq_deal_rank"],
+                "xq_rank": it["xq_rank"],
+                "consensus_count": it["consensus_count"],
+                "hot_score": it["hot_score"],
+                "is_new_surge": is_surge,
+                "consecutive_top_days": max(1, consec),
+                "tags_json": json.dumps(it["tags"], ensure_ascii=False),
+            })
+
+        self._upsert_rows(db, SocialHotDaily, upsert_rows, ["trade_date", "code"])
+        db.commit()
+        return {
+            "trade_date": trade_date,
+            "count": len(upsert_rows),
+            "consensus_2plus": sum(1 for r in upsert_rows if r["consensus_count"] >= 2),
+            "hist_written": hist_written,
+            "platforms": bundle.get("platforms"),
+        }
 
     def start_backfill_async(
         self,

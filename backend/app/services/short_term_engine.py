@@ -11,6 +11,7 @@ from app.models import (
     LhbDaily,
     LimitPoolDaily,
     MarketSentimentDaily,
+    SocialHotDaily,
     Stock,
     TradeCalendar,
 )
@@ -79,7 +80,7 @@ def _load_kline_context(db: Session, codes: List[str], trade_date: str, n_bars: 
     df = pd.DataFrame(rows, columns=["code", "trade_date", "high", "close", "volume"])
     ctx: Dict[str, Dict[str, Any]] = {}
     for code, grp in df.groupby("code", sort=False):
-        if len(grp) < 25 or grp["trade_date"].iloc[-1] != trade_date:
+        if len(grp) < 6 or grp["trade_date"].iloc[-1] != trade_date:
             continue
         closes = grp["close"].values
         highs = grp["high"].values
@@ -88,6 +89,7 @@ def _load_kline_context(db: Session, codes: List[str], trade_date: str, n_bars: 
         ma5 = float(closes[-5:].mean()) if len(closes) >= 5 else None
         ma20 = float(closes[-20:].mean()) if len(closes) >= 20 else None
         ma60 = float(closes[-60:].mean()) if len(closes) >= 60 else None
+        ret_5 = float((curr_close / closes[-6] - 1.0) * 100.0) if len(closes) >= 6 and closes[-6] > 0 else None
         # 前20日涨幅（不含今日）
         pre20_ret = float((closes[-2] / closes[-22] - 1.0) * 100.0) if len(closes) >= 22 and closes[-22] > 0 else None
         # 前60日最高价（不含今日）
@@ -100,6 +102,7 @@ def _load_kline_context(db: Session, codes: List[str], trade_date: str, n_bars: 
             "ma5": round(ma5, 2) if ma5 else None,
             "ma20": round(ma20, 2) if ma20 else None,
             "ma60": round(ma60, 2) if ma60 else None,
+            "ret_5": round(ret_5, 2) if ret_5 is not None else None,
             "pre20_ret": round(pre20_ret, 2) if pre20_ret is not None else None,
             "prev_high_60": round(prev_high_60, 2) if prev_high_60 else None,
             "vol_ratio": vol_ratio,
@@ -270,7 +273,7 @@ def run_short_term_engine(
     params: Dict[str, Any],
 ) -> List[Dict[str, Any]]:
     """
-    引擎 A：短线题材 / 连板选股池（7 大子策略）
+    引擎 A：短线题材 / 连板选股池（8 大子策略）
       1) st_main_first_board:     主线强势首板（封成比+低位启动优化）
       2) st_relay_ladder:         连板换手接力（情绪周期+换手良性优化）
       3) st_weak_to_strong:       弱转强高开反包（昨炸板/烂板/断板 -> 今日竞价高开换手转强反包）
@@ -278,6 +281,7 @@ def run_short_term_engine(
       5) st_rebound:              断板承接反包（防核按钮/爆量派发收紧优化）
       6) st_first_limit_breakout: 低位首板平台突破（短线+60日趋势突破共振）
       7) st_lhb_resonance:        龙虎榜主力净买（游资/机构合力）
+      8) st_social_consensus:     三端人气新晋共振（雪球×同花顺×东财跨端共识+量价强攻+过热避坑）
     """
     if not params.get("enabled", True):
         return []
@@ -1190,6 +1194,212 @@ def run_short_term_engine(
             cands.sort(key=lambda x: (x["score"], x["metrics"]["amount_yi"]), reverse=True)
             picks.extend(cands[:max_picks])
 
+    # ------------------------------------------------------------------
+    # 子策略 8【新增】：三端人气新晋共振 (st_social_consensus)
+    # ------------------------------------------------------------------
+    if params.get("enable_social_consensus", True):
+        social_rows = db.scalars(
+            select(SocialHotDaily)
+            .where(SocialHotDaily.trade_date == trade_date)
+            .order_by(desc(SocialHotDaily.hot_score))
+        ).all()
+        if social_rows:
+            min_platforms = int(params.get("social_min_platforms", 2))
+            min_hot_score = float(params.get("social_min_hot_score", 52.0))
+            max_ret5 = float(params.get("social_max_ret5_pct", 38.0))
+            # 当日表内实际覆盖的最高平台数（兼容历史回补单端同花顺热榜场景）
+            max_day_platforms = max((r.consensus_count or 1) for r in social_rows)
+            eff_min_platforms = min(min_platforms, max_day_platforms)
+
+            s_codes = [r.code for r in social_rows]
+            s_stocks = {
+                s.code: s for s in db.scalars(select(Stock).where(Stock.code.in_(s_codes))).all()
+            }
+            s_bars = {
+                b.code: b
+                for b in db.scalars(
+                    select(DailyBar).where(
+                        DailyBar.trade_date == trade_date,
+                        DailyBar.code.in_(s_codes),
+                    )
+                ).all()
+            }
+            s_kctx = _load_kline_context(db, s_codes, trade_date)
+
+            cands = []
+            for h in social_rows:
+                st_meta = s_stocks.get(h.code)
+                name = (st_meta.name if st_meta and st_meta.name else h.name) or h.code
+                if not _board_allowed(h.code, name, global_filters):
+                    continue
+
+                best_rank = min(
+                    [r for r in (h.ths_rank, h.em_rank, h.xq_rank, h.ths_skyrocket_rank, h.em_up_rank) if r],
+                    default=999,
+                )
+                # 准入门槛：满足最低跨端共振数，或单端 Top10 + 飙升榜发酵
+                pass_consensus = (h.consensus_count >= eff_min_platforms) or (
+                    bool(h.is_new_surge) and best_rank <= 10
+                )
+                if not pass_consensus or (h.hot_score or 0.0) < min_hot_score:
+                    continue
+
+                bar = s_bars.get(h.code)
+                zt_info = zt_map.get(h.code)
+                close_px = zt_info.price if zt_info and zt_info.price else (bar.close if bar else None)
+                pct = zt_info.pct_chg if zt_info and zt_info.pct_chg is not None else (bar.pct_chg if bar else None)
+                if pct is None:
+                    continue
+
+                # 排雷 1：剔除“跌停/大跌骂上热搜”的弱势热度，要求强势收涨>=3%或涨停
+                if zt_info is None and pct < 3.0:
+                    continue
+
+                # 排雷 2：非涨停标的剔除长上影派发墓碑线与高开低走大阴线
+                if zt_info is None and bar is not None and bar.open and bar.close:
+                    hl = max((bar.high or bar.close) - (bar.low or bar.close), 0.01)
+                    close_pos = (bar.close - (bar.low or bar.close)) / hl
+                    if close_pos < 0.45 or bar.close < bar.open * 0.99:
+                        continue
+
+                # 排雷 3：龙虎榜主力大额净卖出（>4000万）视为“散户接盘主力出货”反指，一票否决
+                lhb = lhb_map.get(h.code)
+                if lhb and (lhb.net_amount or 0.0) < -4e7:
+                    continue
+
+                turn = (
+                    zt_info.turnover
+                    if zt_info and zt_info.turnover is not None
+                    else (bar.turnover if bar and bar.turnover is not None else None)
+                )
+                if turn is not None and zt_info is None and (turn < 3.0 or turn > 35.0):
+                    continue
+
+                kc = s_kctx.get(h.code) or {}
+                ret_5 = kc.get("ret_5")
+                if ret_5 is not None and ret_5 > max_ret5:
+                    continue  # 剔除短期连续暴涨透支后的情绪接最后一棒
+
+                ind = (
+                    (zt_info.industry if zt_info and zt_info.industry else None)
+                    or (st_meta.industry if st_meta else None)
+                    or "未分类"
+                )
+                in_main = ind in main_themes
+
+                score = 46.0 + min(24.0, (h.hot_score or 50.0) * 0.24)
+                tags: List[str] = []
+                risks: List[str] = []
+
+                if h.consensus_count >= 3:
+                    score += 14.0
+                    tags.append("🔥三端全共振")
+                elif h.consensus_count == 2:
+                    score += 8.0
+                    tags.append("双端人气共振")
+
+                if h.is_new_surge:
+                    score += 9.0
+                    tags.append("新晋飙升发酵")
+
+                # 展示各平台具体排名徽章
+                if h.ths_rank:
+                    tags.append(f"同花顺#{h.ths_rank}")
+                elif h.ths_skyrocket_rank:
+                    tags.append(f"同花顺飙升#{h.ths_skyrocket_rank}")
+                if h.em_rank:
+                    chg_t = f"↑{h.em_rank_chg}" if (h.em_rank_chg and h.em_rank_chg > 0) else ""
+                    tags.append(f"东财#{h.em_rank}{chg_t}")
+                elif h.em_up_rank:
+                    chg_t = f"↑{h.em_rank_chg}" if (h.em_rank_chg and h.em_rank_chg > 0) else ""
+                    tags.append(f"东财飙升#{h.em_up_rank}{chg_t}")
+                if h.xq_rank:
+                    tags.append(f"雪球新#{h.xq_rank}")
+
+                if zt_info:
+                    score += 8.0
+                    tags.append(f"{zt_info.limit_days or 1}板涨停")
+                elif pct >= 6.0:
+                    score += 5.0
+
+                if in_main:
+                    rank_t = theme_rank_map.get(ind, 9)
+                    score += 9.0
+                    tags.append(f"主线#{rank_t}·{ind}")
+                if lhb and (lhb.net_amount or 0.0) > 1.5e7:
+                    score += 7.0
+                    tags.append(f"龙虎榜净买{lhb.net_amount / 1e4:.0f}万")
+                elif lhb and (lhb.net_amount or 0.0) < -1.5e7:
+                    score -= 6.0
+                    risks.append("散户热+龙虎榜小幅净卖")
+
+                if (h.consecutive_top_days or 1) >= 3 and (ret_5 is None or ret_5 >= 20.0):
+                    score -= 7.0
+                    risks.append(f"连续霸榜过热({h.consecutive_top_days}日)")
+                if turn is not None and turn > 28.0 and zt_info is None:
+                    score -= 5.0
+                    risks.append(f"高换手分歧({turn:.1f}%)")
+                if h.code in zb_code_set:
+                    score -= 5.0
+                    risks.append("盘中曾炸板留意承接")
+                if weak_market:
+                    risks.append(f"情绪{sentiment.emotion_stage}控仓")
+
+                score = round(max(10.0, min(98.0, score)), 1)
+                priority = "HIGH" if score >= 80 else ("MEDIUM" if score >= 68 else "WATCH")
+                plat_parts = []
+                if h.ths_rank:
+                    plat_parts.append(f"同花顺#{h.ths_rank}")
+                if h.ths_skyrocket_rank:
+                    plat_parts.append(f"同花顺飙升#{h.ths_skyrocket_rank}")
+                if h.em_rank:
+                    plat_parts.append(f"东财#{h.em_rank}" + (f"(↑{h.em_rank_chg})" if (h.em_rank_chg and h.em_rank_chg > 0) else ""))
+                elif h.em_up_rank:
+                    plat_parts.append(f"东财飙升#{h.em_up_rank}" + (f"(↑{h.em_rank_chg})" if (h.em_rank_chg and h.em_rank_chg > 0) else ""))
+                if h.xq_rank:
+                    plat_parts.append(f"雪球本周新增#{h.xq_rank}")
+
+                reason = (
+                    f"{'·'.join(plat_parts)}（综合人气{h.hot_score:.1f}分，"
+                    f"{'新晋飙升扩散' if h.is_new_surge else f'{h.consensus_count}端共振'}），"
+                    f"今日收{pct:+.2f}%量价强承接，所属{ind}"
+                )
+                cands.append({
+                    "trade_date": trade_date,
+                    "engine": "short_term",
+                    "strategy_code": "st_social_consensus",
+                    "strategy_name": "三端人气新晋共振",
+                    "code": h.code,
+                    "name": name,
+                    "board": classify_board(h.code),
+                    "industry": ind,
+                    "close": round(close_px, 2) if close_px is not None else None,
+                    "pct_chg": round(pct, 2),
+                    "score": score,
+                    "priority": priority,
+                    "tags": tags,
+                    "risk_tags": risks,
+                    "reason": reason,
+                    "metrics": {
+                        "hot_score": h.hot_score,
+                        "consensus_count": h.consensus_count,
+                        "is_new_surge": bool(h.is_new_surge),
+                        "consecutive_top_days": h.consecutive_top_days,
+                        "ths_rank": h.ths_rank,
+                        "ths_skyrocket_rank": h.ths_skyrocket_rank,
+                        "em_rank": h.em_rank,
+                        "em_up_rank": h.em_up_rank,
+                        "em_rank_chg": h.em_rank_chg,
+                        "xq_rank": h.xq_rank,
+                        "turnover": round(turn, 2) if turn is not None else None,
+                        "ret_5": ret_5,
+                        "circ_mv": st_meta.circ_mv if st_meta else None,
+                        "lhb_net_wan": round(lhb.net_amount / 1e4, 1) if lhb and lhb.net_amount else None,
+                    },
+                })
+            cands.sort(key=lambda x: (x["score"], x["metrics"]["hot_score"]), reverse=True)
+            picks.extend(cands[:max_picks])
+
     return picks
 
 
@@ -1336,4 +1546,250 @@ def build_auction_radar(
         "total": len(items),
         "confirmed_count": sum(1 for i in items if i["status"] == "⚡确认弱转强"),
         "items": items[:35],
+    }
+
+
+def build_social_hot_radar(
+    db: Session,
+    trade_date: str,
+    global_filters: Dict[str, Any],
+    params: Dict[str, Any],
+    live_bundle: Optional[Dict[str, Any]] = None,
+    live_spot_map: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """
+    三端实时热榜扫描雷达（同花顺热榜+飙升 × 东财人气+飙升 × 雪球本周新增可选）：
+      - 适合盘中 / 尾盘 14:45 一键实时扫描，结合同花顺毫秒实时行情、主线题材、龙虎榜净买与连续霸榜天数，
+        即时区分「多端共振强攻」「新晋飙升发酵」「趋势人气」「过热防分歧」「散户热+主力出货」「跌势热搜(避坑)」。
+    """
+    sentiment = db.get(MarketSentimentDaily, trade_date)
+    top_themes = json.loads(sentiment.top_themes_json or "[]") if sentiment else []
+    main_themes = {t["name"] for t in top_themes[:int(params.get("top_theme_count", 5))]}
+
+    # 历史连续上榜记录（用于过热预警与跨日空降新晋判定）
+    prev_dates = db.scalars(
+        select(SocialHotDaily.trade_date)
+        .where(SocialHotDaily.trade_date < trade_date)
+        .distinct()
+        .order_by(desc(SocialHotDaily.trade_date))
+        .limit(5)
+    ).all()
+    prev_top15_by_date: Dict[str, set] = {d_p: set() for d_p in prev_dates}
+    prev1_top50: set = set()
+    if prev_dates:
+        prev_rows = db.scalars(
+            select(SocialHotDaily).where(SocialHotDaily.trade_date.in_(prev_dates))
+        ).all()
+        latest_prev = prev_dates[0]
+        for pr in prev_rows:
+            best_pr = min([r for r in (pr.ths_rank, pr.em_rank, pr.xq_rank) if r], default=999)
+            if best_pr <= 15:
+                prev_top15_by_date[pr.trade_date].add(pr.code)
+            if pr.trade_date == latest_prev and best_pr <= 50:
+                prev1_top50.add(pr.code)
+
+    raw_items: List[Dict[str, Any]] = []
+    mode = "live" if live_bundle else "snapshot"
+    period = (live_bundle or {}).get("period", "day")
+    fetched_at = (live_bundle or {}).get("fetched_at")
+    platforms = (live_bundle or {}).get("platforms")
+
+    if live_bundle:
+        raw_items = list(live_bundle.get("items") or [])
+    else:
+        db_rows = db.scalars(
+            select(SocialHotDaily)
+            .where(SocialHotDaily.trade_date == trade_date)
+            .order_by(desc(SocialHotDaily.consensus_count), desc(SocialHotDaily.hot_score))
+            .limit(120)
+        ).all()
+        for r in db_rows:
+            raw_items.append({
+                "code": r.code,
+                "name": r.name,
+                "ths_rank": r.ths_rank,
+                "ths_skyrocket_rank": r.ths_skyrocket_rank,
+                "ths_rank_chg": r.ths_rank_chg,
+                "ths_heat": r.ths_heat,
+                "em_rank": r.em_rank,
+                "em_up_rank": r.em_up_rank,
+                "em_rank_chg": r.em_rank_chg,
+                "xq_follow_rank": r.xq_follow_rank,
+                "xq_tweet_rank": r.xq_tweet_rank,
+                "xq_deal_rank": r.xq_deal_rank,
+                "xq_rank": r.xq_rank,
+                "consensus_count": r.consensus_count,
+                "hot_score": r.hot_score,
+                "is_new_surge": bool(r.is_new_surge),
+                "consecutive_top_days": r.consecutive_top_days or 1,
+                "tags": json.loads(r.tags_json or "[]"),
+            })
+        if db_rows:
+            fetched_at = db_rows[0].updated_at.isoformat(timespec="seconds") if db_rows[0].updated_at else trade_date
+
+    if not raw_items:
+        return {
+            "trade_date": trade_date,
+            "mode": mode,
+            "period": period,
+            "fetched_at": fetched_at,
+            "platforms": platforms or {},
+            "total": 0,
+            "consensus_count_2plus": 0,
+            "surge_count": 0,
+            "warning_count": 0,
+            "items": [],
+        }
+
+    codes = [it["code"] for it in raw_items[:120]]
+    stock_map = {s.code: s for s in db.scalars(select(Stock).where(Stock.code.in_(codes))).all()}
+    bar_map = {
+        b.code: b
+        for b in db.scalars(
+            select(DailyBar).where(DailyBar.trade_date == trade_date, DailyBar.code.in_(codes))
+        ).all()
+    }
+    lhb_map = {
+        r.code: r
+        for r in db.scalars(
+            select(LhbDaily).where(LhbDaily.trade_date == trade_date, LhbDaily.code.in_(codes))
+        ).all()
+    }
+    zt_set = set(
+        db.scalars(
+            select(LimitPoolDaily.code).where(
+                LimitPoolDaily.trade_date == trade_date,
+                LimitPoolDaily.pool_type == "zt",
+                LimitPoolDaily.code.in_(codes),
+            )
+        ).all()
+    )
+    kctx = _load_kline_context(db, codes, trade_date)
+
+    out_items: List[Dict[str, Any]] = []
+    for it in raw_items[:120]:
+        c = it["code"]
+        st_meta = stock_map.get(c)
+        sp = (live_spot_map or {}).get(c)
+        bar = bar_map.get(c)
+        lhb = lhb_map.get(c)
+        kc = kctx.get(c) or {}
+
+        name = (sp.get("name") if sp and sp.get("name") else None) or (st_meta.name if st_meta and st_meta.name else None) or it.get("name") or c
+        if global_filters.get("exclude_st", True) and ("ST" in name.upper() or "退" in name):
+            continue
+
+        ind = (st_meta.industry if st_meta and st_meta.industry else None) or "未分类"
+        in_main = ind in main_themes
+        price = sp.get("close") if sp and sp.get("close") is not None else (bar.close if bar else None)
+        pct = sp.get("pct_chg") if sp and sp.get("pct_chg") is not None else (bar.pct_chg if bar else None)
+        turnover = sp.get("turnover") if sp and sp.get("turnover") is not None else (bar.turnover if bar else None)
+        amount_yi = (
+            sp.get("amount_yi")
+            if sp and sp.get("amount_yi") is not None
+            else (round(bar.amount / 1e8, 2) if bar and bar.amount else None)
+        )
+        lhb_net_wan = round(lhb.net_amount / 1e4, 1) if lhb and lhb.net_amount is not None else None
+        ret_5 = kc.get("ret_5")
+
+        best_today = min([r for r in (it.get("ths_rank"), it.get("em_rank"), it.get("xq_rank")) if r], default=999)
+        consec = it.get("consecutive_top_days")
+        if consec is None:
+            consec = 1 if best_today <= 15 else 0
+            if consec:
+                for d_p in prev_dates:
+                    if c in prev_top15_by_date.get(d_p, set()):
+                        consec += 1
+                    else:
+                        break
+            consec = max(1, consec)
+
+        is_surge = bool(it.get("is_new_surge"))
+        if prev_dates and best_today <= 30 and c not in prev1_top50:
+            is_surge = True
+
+        # 智能量价 × 舆情状态判读（核心防反指）
+        consensus = int(it.get("consensus_count") or 1)
+        is_warning = False
+        if lhb_net_wan is not None and lhb_net_wan <= -4000:
+            status = "🚨散户热+主力出货"
+            verdict_note = f"高人气但龙虎榜净卖出 {lhb_net_wan:.0f} 万，谨防情绪接盘"
+            is_warning = True
+        elif pct is not None and pct <= -2.5:
+            status = "❄️跌势热搜(避坑)"
+            verdict_note = f"大跌 {pct:+.2f}% 引发讨论热度，警惕套牢盘与惯性下杀"
+            is_warning = True
+        elif consec >= 3 and (ret_5 is not None and ret_5 >= 25.0):
+            status = "⚠️连续霸榜过热"
+            verdict_note = f"连续 {consec} 日霸榜前15且5日涨 {ret_5:+.1f}%，一致过热防分歧"
+            is_warning = True
+        elif consensus >= 3 and (pct is not None and pct >= 3.0):
+            status = "🔥三端共振强攻"
+            verdict_note = "雪球×同花顺×东财全共振且放量走强，市场核心焦点"
+        elif consensus >= 2 and (pct is not None and pct >= 3.0):
+            status = "⚡双端新晋强攻" if is_surge else "⚡双端人气强攻"
+            verdict_note = "跨平台共识叠加强势上攻，短线/波段合力显著"
+        elif is_surge and (pct is not None and pct >= 1.5):
+            status = "🚀新晋飙升发酵"
+            verdict_note = "热度排名快速跃升，处于市场注意力扩散初期"
+        elif pct is not None and pct >= 0.0:
+            status = "📈趋势人气观察"
+            verdict_note = "红盘温和发酵，可结合 K 线位置与均线承接择机跟踪"
+        else:
+            status = "👀分歧观察"
+            verdict_note = "热度居前但走势偏弱分歧，等待放量转强确认"
+
+        out_items.append({
+            "code": c,
+            "name": name,
+            "board": classify_board(c),
+            "industry": ind,
+            "in_main_theme": in_main,
+            "price": round(float(price), 2) if price is not None else None,
+            "pct_chg": round(float(pct), 2) if pct is not None else None,
+            "turnover": round(float(turnover), 2) if turnover is not None else None,
+            "amount_yi": amount_yi,
+            "ths_rank": it.get("ths_rank"),
+            "ths_skyrocket_rank": it.get("ths_skyrocket_rank"),
+            "ths_rank_chg": it.get("ths_rank_chg"),
+            "em_rank": it.get("em_rank"),
+            "em_up_rank": it.get("em_up_rank"),
+            "em_rank_chg": it.get("em_rank_chg"),
+            "xq_rank": it.get("xq_rank"),
+            "xq_follow_rank": it.get("xq_follow_rank"),
+            "xq_tweet_rank": it.get("xq_tweet_rank"),
+            "xq_deal_rank": it.get("xq_deal_rank"),
+            "consensus_count": consensus,
+            "hot_score": round(float(it.get("hot_score") or 0.0), 1),
+            "is_new_surge": is_surge,
+            "consecutive_top_days": consec,
+            "is_zt": c in zt_set or (pct is not None and pct >= 9.8),
+            "lhb_net_wan": lhb_net_wan,
+            "ret_5": ret_5,
+            "status": status,
+            "verdict_note": verdict_note,
+            "is_warning": is_warning,
+            "tags": it.get("tags") or [],
+        })
+
+    out_items.sort(
+        key=lambda x: (
+            x["consensus_count"],
+            1 if (not x["is_warning"] and (x["pct_chg"] or -99) >= 2.0) else 0,
+            x["hot_score"],
+        ),
+        reverse=True,
+    )
+
+    return {
+        "trade_date": trade_date,
+        "mode": mode,
+        "period": period,
+        "fetched_at": fetched_at,
+        "platforms": platforms or {},
+        "total": len(out_items),
+        "consensus_count_2plus": sum(1 for x in out_items if x["consensus_count"] >= 2),
+        "surge_count": sum(1 for x in out_items if x["is_new_surge"]),
+        "warning_count": sum(1 for x in out_items if x["is_warning"]),
+        "items": out_items[:80],
     }

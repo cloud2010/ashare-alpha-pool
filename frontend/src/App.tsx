@@ -9,6 +9,7 @@ import {
   Loader2,
   Calendar,
   Zap,
+  Flame,
   Sun,
   Moon,
 } from 'lucide-react'
@@ -23,6 +24,7 @@ import { StrategySettingsView } from './components/StrategySettingsView'
 import { SyncCenterView } from './components/SyncCenterView'
 import { BriefModal } from './components/BriefModal'
 import { AuctionRadarModal } from './components/AuctionRadarModal'
+import { SocialHotRadarModal } from './components/SocialHotRadarModal'
 
 type NavTab = 'workbench' | 'performance' | 'strategies' | 'sync'
 type ThemeMode = 'light' | 'dark'
@@ -45,6 +47,7 @@ export default function App() {
   const [runningEngines, setRunningEngines] = useState(false)
   const [briefOpen, setBriefOpen] = useState(false)
   const [auctionOpen, setAuctionOpen] = useState(false)
+  const [socialHotOpen, setSocialHotOpen] = useState(false)
   const [syncLiveRunning, setSyncLiveRunning] = useState(false)
   const [catalog, setCatalog] = useState<StrategyCatalogItem[]>([])
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme)
@@ -237,6 +240,15 @@ export default function App() {
             </button>
 
             <button
+              onClick={() => setSocialHotOpen(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-orange-300 bg-orange-50 px-3 py-1.5 font-medium text-orange-700 transition hover:bg-orange-100 dark:border-orange-500/40 dark:bg-orange-500/10 dark:text-orange-200 dark:hover:bg-orange-500/20"
+              title="盘中/尾盘 14:45 一键实时扫描同花顺×东方财富×雪球三端人气热榜与避坑预警"
+            >
+              <Flame className="h-3.5 w-3.5 text-orange-500 dark:text-orange-400" />
+              <span>三端实时热榜</span>
+            </button>
+
+            <button
               onClick={() => setAuctionOpen(true)}
               disabled={!overview?.active_date}
               className="flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-medium text-amber-700 transition hover:bg-amber-100 disabled:opacity-40 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200 dark:hover:bg-amber-500/20"
@@ -347,6 +359,16 @@ export default function App() {
         open={auctionOpen}
         baseDate={activeDate || overview?.active_date || null}
         onClose={() => setAuctionOpen(false)}
+        onSelectStock={(code) => {
+          setSelectedCode(code)
+          setNav('workbench')
+        }}
+      />
+
+      <SocialHotRadarModal
+        open={socialHotOpen}
+        tradeDate={activeDate || overview?.active_date || null}
+        onClose={() => setSocialHotOpen(false)}
         onSelectStock={(code) => {
           setSelectedCode(code)
           setNav('workbench')

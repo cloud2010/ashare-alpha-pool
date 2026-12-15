@@ -90,6 +90,7 @@ export const SyncCenterView: React.FC<Props> = ({ onSyncCompleted }) => {
   const cov = status?.coverage
   const live = status?.live
   const ths = status?.data_source?.ths
+  const xq = status?.data_source?.xueqiu
 
   return (
     <div className="space-y-4">
@@ -116,9 +117,17 @@ export const SyncCenterView: React.FC<Props> = ({ onSyncCompleted }) => {
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-panel px-2.5 py-1 text-[11px] text-slate-600 dark:text-slate-300">
-          <KeyRound className="h-3.5 w-3.5" />
-          <span>THS_API_KEY：{thsConfigured ? `已加载（${ths?.source ?? '环境变量'}）` : '未配置'}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-panel px-2.5 py-1 text-[11px] text-slate-600 dark:text-slate-300">
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>THS_API_KEY：{thsConfigured ? `已加载（${ths?.source ?? '环境变量'}）` : '未配置'}</span>
+          </div>
+          <div
+            title={xq?.note || '可选：将雪球 xq_a_token 写入 ~/env 即可启用雪球第三端人气热榜'}
+            className="flex cursor-help items-center gap-1.5 rounded-lg border border-terminal-border bg-terminal-panel px-2.5 py-1 text-[11px] text-slate-600 dark:text-slate-300"
+          >
+            <span>雪球 Cookie：{xq?.configured ? `已加载（${xq.source}）` : '未配置（可选）'}</span>
+          </div>
         </div>
       </div>
 

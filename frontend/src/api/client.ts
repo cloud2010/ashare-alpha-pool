@@ -4,6 +4,7 @@ import type {
   PerfRecordItem,
   PerfSummaryResponse,
   PoolPickItem,
+  SocialHotRadarResponse,
   StockDetailResponse,
   StrategyCatalogItem,
   StrategyConfigs,
@@ -66,6 +67,14 @@ export const api = {
     if (baseDate) sp.set('base_date', baseDate)
     if (live) sp.set('live', 'true')
     return req<AuctionRadarResponse>(`/api/pool/auction-radar?${sp.toString()}`)
+  },
+
+  getSocialHotRadar(tradeDate?: string | null, live = false, period: 'hour' | 'day' = 'hour') {
+    const sp = new URLSearchParams()
+    if (tradeDate) sp.set('trade_date', tradeDate)
+    if (live) sp.set('live', 'true')
+    sp.set('period', period)
+    return req<SocialHotRadarResponse>(`/api/pool/social-hot-radar?${sp.toString()}`)
   },
 
   getStockKline(code: string, limit = 160) {

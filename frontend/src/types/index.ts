@@ -250,6 +250,56 @@ export interface AuctionRadarResponse {
   items: AuctionRadarItem[]
 }
 
+export interface SocialHotRadarItem {
+  code: string
+  name: string
+  board: string
+  industry: string
+  in_main_theme: boolean
+  price: number | null
+  pct_chg: number | null
+  turnover: number | null
+  amount_yi: number | null
+  ths_rank: number | null
+  ths_skyrocket_rank: number | null
+  ths_rank_chg: number | null
+  em_rank: number | null
+  em_up_rank: number | null
+  em_rank_chg: number | null
+  xq_rank: number | null
+  xq_follow_rank: number | null
+  xq_tweet_rank: number | null
+  xq_deal_rank: number | null
+  consensus_count: number
+  hot_score: number
+  is_new_surge: boolean
+  consecutive_top_days: number
+  is_zt: boolean
+  lhb_net_wan: number | null
+  ret_5: number | null
+  status: string
+  verdict_note: string
+  is_warning: boolean
+  tags: string[]
+}
+
+export interface SocialHotRadarResponse {
+  trade_date: string | null
+  mode: 'live' | 'snapshot'
+  period: 'hour' | 'day'
+  fetched_at: string | null
+  platforms: {
+    ths?: { active: boolean; source?: string; hot_count?: number; skyrocket_count?: number; note?: string | null }
+    em?: { active: boolean; source?: string; hot_count?: number; up_count?: number; note?: string | null }
+    xq?: { configured?: boolean; active: boolean; source?: string | null; count?: number; note?: string | null }
+  }
+  total: number
+  consensus_count_2plus: number
+  surge_count: number
+  warning_count: number
+  items: SocialHotRadarItem[]
+}
+
 export interface StrategyCatalogItem {
   code: string
   name: string
@@ -282,6 +332,11 @@ export interface SyncStatusResponse {
       source: string | null
       base_url: string
     }
+    xueqiu?: {
+      configured: boolean
+      source: string | null
+      note?: string
+    }
   }
   coverage: {
     total_stocks: number
@@ -291,6 +346,7 @@ export interface SyncStatusResponse {
     oldest_bar_date: string | null
     sentiment_days: number
     limit_pool_rows: number
+    social_hot_rows?: number
   }
   logs: Array<{
     id: number

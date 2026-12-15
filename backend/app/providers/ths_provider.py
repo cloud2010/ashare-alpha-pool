@@ -616,3 +616,112 @@ class ThsFuyaoProvider(BaseDataProvider):
         except Exception as exc:
             logger.warning("THS auction opportunities failed: %s", exc)
             return []
+
+    # ------------------------------------------------------------------
+    # 8. 指定代码批量实时快照（用于 14:45 实时热榜等百股级毫秒行情拉取）
+    # ------------------------------------------------------------------
+    def fetch_spot_by_codes(self, codes: List[str]) -> Dict[str, Dict[str, Any]]:
+        ths_list = [t for c in dict.fromkeys(codes) if (t := to_ths_code(c))]
+        if not ths_list:
+            return {}
+        out: Dict[str, Dict[str, Any]] = {}
+        for i in range(0, len(ths_list), 100):
+            ch = ths_list[i:i + 100]
+            try:
+                data = self._get("/api/a-share/prices/snapshot", {"thscodes": ",".join(ch)}, timeout=12.0)
+            except Exception as exc:
+                logger.warning("THS spot by codes failed: %s", exc)
+                continue
+            for it in (data or {}).get("item") or []:
+                pure = str(it.get("ticker") or "").strip().zfill(6)
+                if not is_valid_ashare_code(pure):
+                    continue
+                close_p = safe_float(it.get("last_price"))
+                pre_c = safe_float(it.get("pre_close_price"))
+                pct = safe_float(it.get("price_change_ratio_pct"))
+                if pct is None and close_p and pre_c and pre_c > 0:
+                    pct = round((close_p / pre_c - 1.0) * 100.0, 2)
+                vol_shares = safe_float(it.get("volume"), 0.0) or 0.0
+                amt = safe_float(it.get("turnover"), 0.0) or 0.0
+                fmc = safe_float(it.get("float_market_cap"))
+                turn = safe_float(it.get("turnover_ratio_pct"))
+                if turn is None and amt > 0 and fmc and fmc > 0:
+                    turn = round(amt / fmc * 100.0, 2)
+                out[pure] = {
+                    "code": pure,
+                    "name": str(it.get("name") or "").strip(),
+                    "open": safe_float(it.get("open_price")),
+                    "high": safe_float(it.get("high_price")),
+                    "low": safe_float(it.get("low_price")),
+                    "close": close_p,
+                    "pre_close": pre_c,
+                    "pct_chg": round(pct, 2) if pct is not None else None,
+                    "volume": round(vol_shares / 100.0, 2),
+                    "amount": amt,
+                    "amount_yi": round(amt / 1e8, 2),
+                    "turnover": round(turn, 2) if turn is not None else None,
+                    "circ_mv": round(fmc / 1e8, 2) if fmc and fmc > 0 else None,
+                }
+        return out
+
+    # ------------------------------------------------------------------
+    # 9. 同花顺官方热榜（A股热股榜单 / 飙升榜 / 历史热股排行）
+    # ------------------------------------------------------------------
+    def fetch_hot_stock_list(self, period: str = "day", limit: int = 100) -> List[Dict[str, Any]]:
+        """查询同花顺官方 A 股热股榜单（period: 'day' 24小时榜 | 'hour' 小时实时榜）。"""
+        p = "hour" if period == "hour" else "day"
+        lim = max(1, min(100, int(limit)))
+        data = self._get("/api/a-share/special-data/hot-stock-list", {"period": p, "limit": lim}, timeout=12.0)
+        out: List[Dict[str, Any]] = []
+        for it in (data or {}).get("item") or []:
+            code = str(it.get("ticker") or "").strip().zfill(6)
+            if not is_valid_ashare_code(code):
+                continue
+            out.append({
+                "code": code,
+                "name": str(it.get("name") or "").strip(),
+                "rank": safe_int(it.get("rank"), 0),
+                "heat": safe_float(it.get("heat")),
+                "rank_change": safe_int(it.get("rank_change")) if it.get("rank_change") is not None else None,
+                "rank_trend": it.get("rank_trend"),
+            })
+        return out
+
+    def fetch_skyrocket_list(self, period: str = "day", limit: int = 100) -> List[Dict[str, Any]]:
+        """查询同花顺官方 A 股热度排名飙升榜（period: 'day' | 'hour'）。"""
+        p = "hour" if period == "hour" else "day"
+        lim = max(1, min(100, int(limit)))
+        data = self._get("/api/a-share/special-data/skyrocket-list", {"period": p, "limit": lim}, timeout=12.0)
+        out: List[Dict[str, Any]] = []
+        for it in (data or {}).get("item") or []:
+            code = str(it.get("ticker") or "").strip().zfill(6)
+            if not is_valid_ashare_code(code):
+                continue
+            out.append({
+                "code": code,
+                "name": str(it.get("name") or "").strip(),
+                "rank": safe_int(it.get("rank"), 0),
+                "heat": safe_float(it.get("heat")),
+                "rank_change": safe_int(it.get("rank_change")) if it.get("rank_change") is not None else None,
+                "rank_trend": it.get("rank_trend"),
+            })
+        return out
+
+    def fetch_hot_stock_history(self, trade_date: str) -> List[Dict[str, Any]]:
+        """按自然日返回同花顺官方历史热股榜 Top 30（支持近一年内）。"""
+        try:
+            data = self._get("/api/a-share/special-data/hot-stock-list-history", {"date": trade_date}, timeout=12.0)
+        except Exception as exc:
+            logger.warning("THS hot-stock-list-history (%s) unavailable: %s", trade_date, exc)
+            return []
+        out: List[Dict[str, Any]] = []
+        for it in (data or {}).get("item") or []:
+            code = str(it.get("ticker") or "").strip().zfill(6)
+            if not is_valid_ashare_code(code):
+                continue
+            out.append({
+                "code": code,
+                "name": str(it.get("name") or "").strip(),
+                "rank": safe_int(it.get("rank"), 0),
+            })
+        return out
